@@ -1,0 +1,282 @@
+//! Suwayomi lifecycle (SPEC §6.1) and the few GraphQL calls the app uses (§6.3).
+use serde_json::{Value, json};
+use std::env;
+use std::fs::{self, File};
+use std::path::PathBuf;
+use std::process::{Child, Command};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+#[derive(Clone)]
+pub struct Client {
+    port: String,
+    agent: ureq::Agent,
+}
+
+fn arr(v: Value) -> Vec<Value> {
+    match v {
+        Value::Array(a) => a,
+        _ => vec![],
+    }
+}
+
+impl Client {
+    pub fn new(port: &str) -> Self {
+        // WebView-backed sources (e.g. Comix) can take ~2 min for one chapter-list fetch; 120 s cut them off.
+        let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(300))).build().into();
+        Client { port: port.to_string(), agent }
+    }
+
+    fn base(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    pub fn gql(&self, query: &str, variables: Value) -> Result<Value> {
+        let mut v: Value = self
+            .agent
+            .post(format!("{}/api/graphql", self.base()))
+            .send_json(json!({ "query": query, "variables": variables }))?
+            .body_mut()
+            .read_json()?;
+        if let Some(e) = v["errors"].get(0) {
+            return Err(e["message"].as_str().unwrap_or("GraphQL error").into());
+        }
+        Ok(v["data"].take())
+    }
+
+    /// GraphQL multipart upload (graphql-multipart-request-spec): one file bound to `$var`.
+    pub fn upload(&self, query: &str, var: &str, filename: &str, file: Vec<u8>) -> Result<Value> {
+        let boundary = format!("md{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos());
+        let ops = json!({ "query": query, "variables": { var: null } });
+        let map = json!({ "0": [format!("variables.{var}")] });
+        let safe_name: String = filename.chars().filter(|c| !matches!(c, '"' | '\r' | '\n' | '\\')).collect();
+        let mut body = Vec::with_capacity(file.len() + 1024);
+        for (name, val) in [("operations", ops.to_string()), ("map", map.to_string())] {
+            body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{val}\r\n").as_bytes());
+        }
+        body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"0\"; filename=\"{safe_name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes());
+        body.extend(file);
+        body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let mut v: Value = self
+            .agent
+            .post(format!("{}/api/graphql", self.base()))
+            .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
+            .send(&body[..])?
+            .body_mut()
+            .read_json()?;
+        if let Some(e) = v["errors"].get(0) {
+            return Err(e["message"].as_str().unwrap_or("GraphQL error").into());
+        }
+        Ok(v["data"].take())
+    }
+
+    /// Page/thumbnail bytes; backend serves relative paths, extensions may hand back absolute URLs.
+    pub fn bytes(&self, path: &str) -> Result<Vec<u8>> {
+        let url = if path.starts_with('/') { format!("{}{path}", self.base()) } else { path.to_string() };
+        Ok(self.agent.get(url).call()?.body_mut().with_config().limit(64 << 20).read_to_vec()?)
+    }
+
+    pub fn ready(&self) -> bool {
+        self.gql("{aboutServer{version}}", json!({})).is_ok()
+    }
+
+    pub fn sources(&self) -> Result<Vec<Value>> {
+        Ok(arr(self.gql("{sources{nodes{id displayName}}}", json!({}))?["sources"]["nodes"].take()))
+    }
+
+    pub fn search(&self, source: &str, query: &str) -> Result<Vec<Value>> {
+        let q = "mutation($s:LongString!,$q:String){fetchSourceManga(input:{source:$s,type:SEARCH,page:1,query:$q}){mangas{id title}}}";
+        Ok(arr(self.gql(q, json!({ "s": source, "q": query }))?["fetchSourceManga"]["mangas"].take()))
+    }
+
+    /// Newest first (backend returns ascending sourceOrder, i.e. oldest first).
+    pub fn chapters(&self, manga: i64) -> Result<Vec<Value>> {
+        let q = "mutation($i:Int!){fetchMangaAndChapters(input:{id:$i,fetchManga:true,fetchChapters:true}){chapters{id name isDownloaded}}}";
+        let mut c = arr(self.gql(q, json!({ "i": manga }))?["fetchMangaAndChapters"]["chapters"].take());
+        c.reverse();
+        Ok(c)
+    }
+
+    fn is_downloaded(&self, chapter: i64) -> Result<bool> {
+        let d = self.gql("query($c:Int!){chapter(id:$c){isDownloaded}}", json!({ "c": chapter }))?;
+        Ok(d["chapter"]["isDownloaded"].as_bool() == Some(true))
+    }
+
+    /// Enqueue and block until the chapter is on disk.
+    pub fn download(&self, chapter: i64) -> Result<()> {
+        if self.is_downloaded(chapter)? {
+            return Ok(());
+        }
+        self.gql("mutation($c:Int!){enqueueChapterDownload(input:{id:$c}){clientMutationId}}", json!({ "c": chapter }))?;
+        // startDownloader times out (30s) when the chapter finishes before the downloader reports STARTED; the poll is the real check.
+        if let Err(e) = self.gql("mutation{startDownloader(input:{}){clientMutationId}}", json!({})) {
+            if !e.to_string().contains("Timed out") {
+                return Err(e);
+            }
+        }
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(600) {
+            if self.is_downloaded(chapter)? {
+                return Ok(());
+            }
+            let q = self.gql("{downloadStatus{queue{state tries chapter{id}}}}", json!({}))?;
+            let entry = arr(q["downloadStatus"]["queue"].clone()).into_iter().find(|d| d["chapter"]["id"].as_i64() == Some(chapter));
+            match entry {
+                Some(d) if d["state"] == "ERROR" => return Err(format!("download failed after {} tries", d["tries"]).into()),
+                None if !self.is_downloaded(chapter)? => return Err("download was removed from the queue".into()),
+                _ => sleep(Duration::from_secs(1)),
+            }
+        }
+        Err("download not finished after 10 min".into())
+    }
+
+    /// Push the manga's read progress to its bound trackers (AniList, MAL…). Suwayomi does not do this on
+    /// updateChapter by itself (verified 2026-11-26), so call it after every read-state change.
+    pub fn track_progress(&self, manga: i64) -> Result<Value> {
+        self.gql("mutation($m:Int!){trackProgress(input:{mangaId:$m}){clientMutationId}}", json!({ "m": manga }))
+    }
+
+    pub fn pages(&self, chapter: i64) -> Result<Vec<String>> {
+        let d = self.gql("mutation($c:Int!){fetchChapterPages(input:{chapterId:$c}){pages}}", json!({ "c": chapter }))?;
+        Ok(arr(d["fetchChapterPages"]["pages"].clone()).into_iter().filter_map(|p| p.as_str().map(String::from)).collect())
+    }
+}
+
+pub fn data_dir() -> PathBuf {
+    let base = env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".local/share"));
+    base.join("manga-desktop")
+}
+
+/// Owns the backend process when we spawned it; dropping it shuts the backend down.
+pub struct Backend {
+    child: Option<Child>,
+    _lock: Option<File>,
+}
+
+impl Backend {
+    /// Reuse a backend already answering on the port, else spawn the bundled one and wait until ready.
+    pub fn start(client: &Client, cfg: &crate::config::Config) -> Result<Self> {
+        if client.ready() {
+            return Ok(Backend { child: None, _lock: None });
+        }
+        let data = data_dir().join("backend");
+        fs::create_dir_all(&data)?;
+        let lock = File::create(data.join(".lock"))?;
+        lock.try_lock().map_err(|_| format!("{} is held by another process but no backend answers on port {}", data.join(".lock").display(), client.port))?;
+        // shortcut: dev default points at the repo's runtime/, AppRun sets MANGA_RUNTIME_DIR once packaged (Phase 6).
+        let root = PathBuf::from(env::var("MANGA_RUNTIME_DIR").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/runtime/suwayomi").into()));
+        let log_path = data.join("stdout.log");
+        let log = File::create(&log_path)?;
+        let p = "-Dsuwayomi.tachidesk.config.server";
+        let mut cmd = Command::new(root.join("jre/bin/java"));
+        if let Some(heap) = &cfg.jvm_max_heap {
+            cmd.arg(format!("-Xmx{heap}"));
+        }
+        let ip = if cfg.remote_access { "0.0.0.0" } else { "127.0.0.1" }; // upstream default is 0.0.0.0
+        let mut child = cmd
+            .current_dir(&root)
+            .env("LD_PRELOAD", root.join("bin/catch_abort.so"))
+            .arg(format!("{p}.rootDir={}", data.display()))
+            .arg(format!("{p}.ip={ip}"))
+            .arg(format!("{p}.port={}", client.port))
+            .arg(format!("{p}.initialOpenInBrowserEnabled=false"))
+            .arg(format!("{p}.systemTrayEnabled=false"))
+            .args(["-jar", "bin/Suwayomi-Server.jar"])
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .spawn()
+            .map_err(|e| format!("cannot start backend in {}: {e} (run scripts/download-backend.sh)", root.display()))?;
+        let t = Instant::now();
+        while !client.ready() {
+            if let Some(s) = child.try_wait()? {
+                return Err(format!("backend exited early ({s}), see {}", log_path.display()).into());
+            }
+            if t.elapsed() > Duration::from_secs(180) {
+                let _ = child.kill();
+                return Err("backend not ready after 180s".into());
+            }
+            sleep(Duration::from_millis(500));
+        }
+        Ok(Backend { child: Some(child), _lock: Some(lock) })
+    }
+}
+
+impl Drop for Backend {
+    fn drop(&mut self) {
+        let Some(c) = &mut self.child else { return };
+        // SIGTERM lets the JVM run its shutdown hooks (DB flush); std's kill() is SIGKILL.
+        let _ = Command::new("kill").arg(c.id().to_string()).status();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(15) {
+            if matches!(c.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            sleep(Duration::from_millis(200));
+        }
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs runtime/ (scripts/download-backend.sh) and a free port. `cargo test -- --ignored`
+    #[test]
+    #[ignore]
+    fn starts_answers_and_stops() {
+        let c = Client::new("4599");
+        let b = Backend::start(&c, &crate::config::Config { port: "4599".into(), remote_access: false, jvm_max_heap: None }).unwrap();
+        assert!(b.child.is_some(), "port 4599 already had a backend");
+        assert!(!c.sources().unwrap().is_empty());
+        drop(b);
+        assert!(!c.ready(), "backend still answering after drop");
+    }
+
+    /// Restore a real backup through the app's upload path: `MD_RESTORE=/path/x.tachibk cargo test restore_file -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn restore_file() {
+        let path = std::env::var("MD_RESTORE").expect("set MD_RESTORE");
+        let c = Client::new("4567");
+        let v = c.upload("mutation($b:Upload!){restoreBackup(input:{backup:$b}){id}}", "b", "restore.tachibk", fs::read(&path).unwrap()).unwrap();
+        let id = v["restoreBackup"]["id"].as_str().unwrap().to_string();
+        for _ in 0..1200 {
+            let st = c.gql("query($i:String!){restoreStatus(id:$i){state mangaProgress totalManga}}", json!({"i": id})).unwrap();
+            let s = &st["restoreStatus"];
+            match s["state"].as_str().unwrap() {
+                "SUCCESS" => {
+                    let n = c.gql("{mangas(condition:{inLibrary:true}){totalCount}}", json!({})).unwrap();
+                    return println!("restore ok; library now has {} manga", n["mangas"]["totalCount"]);
+                }
+                "FAILURE" => panic!("restore failed at {}/{}", s["mangaProgress"], s["totalManga"]),
+                _ => sleep(Duration::from_millis(500)),
+            }
+        }
+        panic!("restore did not finish in 10 min");
+    }
+
+    /// Needs a backend on 4567. Exercises the hand-built multipart upload: create a backup, restore it.
+    #[test]
+    #[ignore]
+    fn backup_roundtrip() {
+        let c = Client::new("4567");
+        let url = c.gql("mutation{createBackup(input:{}){url}}", json!({})).unwrap()["createBackup"]["url"].as_str().unwrap().to_string();
+        let bytes = c.bytes(&url).unwrap();
+        assert!(bytes.len() > 20, "backup too small");
+        let v = c.upload("mutation($b:Upload!){restoreBackup(input:{backup:$b}){id}}", "b", "test.tachibk", bytes).unwrap();
+        let id = v["restoreBackup"]["id"].as_str().unwrap().to_string();
+        for _ in 0..120 {
+            let st = c.gql("query($i:String!){restoreStatus(id:$i){state}}", json!({"i": id})).unwrap();
+            match st["restoreStatus"]["state"].as_str().unwrap() {
+                "SUCCESS" => return,
+                "FAILURE" => panic!("restore failed"),
+                _ => sleep(Duration::from_millis(500)),
+            }
+        }
+        panic!("restore did not finish");
+    }
+}

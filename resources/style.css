@@ -1,0 +1,129 @@
+/* Inkwright design system for Manga Desktop. Colors come from @define-color tokens set in theme.rs (two themes).
+   Square and ruled: radius-0 everywhere, 2px rules enclose controls, 1px hairlines separate, hard shadows only.
+   Proof red only for errors/destructive/active; plate-cyan for focus and selection. */
+
+* { border-radius: 0; }
+
+window, dialog, popover, .background {
+  font-family: "Archivo", "Arial Narrow", sans-serif;
+  font-size: 14px;
+}
+
+/* ---- type */
+.mono, .numeric { font-family: "IBM Plex Mono", monospace; font-feature-settings: "tnum"; }
+.heading, preferencesgroup .heading, .eyebrow {
+  font-family: "IBM Plex Mono", monospace; font-size: 11px; font-weight: 500; letter-spacing: 0.08em;
+  text-transform: uppercase; color: @ink_2;
+}
+.title-1 { font-size: 32px; font-weight: 800; font-stretch: expanded; letter-spacing: -0.01em; text-transform: uppercase; }
+.title-2, .title-3, .title-4 { font-weight: 700; font-stretch: semi-expanded; }
+statuspage > scrolledwindow > viewport > box > clamp > box > .title {
+  font-size: 56px; font-weight: 800; font-stretch: expanded; text-transform: uppercase; letter-spacing: -0.015em;
+}
+.dim-label, row .subtitle, statuspage .description { color: @ink_2; opacity: 1; }
+row .subtitle { font-family: "IBM Plex Mono", monospace; font-size: 12px; font-feature-settings: "tnum"; }
+row .title { font-weight: 600; }
+.error { color: @proof_text; font-family: "IBM Plex Mono", monospace; }
+selection { background-color: alpha(@plate_cyan, 0.35); }
+link { color: @accent_color; }
+
+/* ---- buttons (Button) */
+button {
+  font-size: 13px; font-weight: 700; font-stretch: semi-expanded; letter-spacing: 0.04em; text-transform: uppercase;
+  background: @paper_2; color: @ink; border: 2px solid @rule_strong; box-shadow: none; min-height: 28px;
+  transition: transform 90ms linear, box-shadow 90ms linear, background-color 0ms;
+}
+button:hover { transform: translate(-2px, -2px); box-shadow: 3px 3px 0 0 @ink; background-color: @paper_2; }
+button:active, button:checked:active { transform: none; box-shadow: none; }
+button:focus-visible { outline: 2px solid @plate_cyan; outline-offset: 2px; }
+button.suggested-action { background: @ink; color: @on_ink; border-color: @ink; }
+button.destructive-action { background: @proof; color: @on_proof; border-color: @proof; }
+button:disabled { background: transparent; color: @ink_3; border-style: dashed; border-color: @ink_3; box-shadow: none; transform: none; }
+/* ghost: flat buttons and header bar chrome */
+button.flat, headerbar button, splitbutton.flat > button, menubutton.flat > button, row button.flat {
+  background: transparent; border-color: transparent;
+}
+button.flat:hover, headerbar button:hover, row button.flat:hover { transform: none; box-shadow: none; background: @paper_3; }
+headerbar button.suggested-action { background: @ink; border-color: @ink; }
+button:checked { background: @ink; color: @on_ink; border-color: @ink; }
+
+/* view switcher = Segmented: mono labels, selected option is an ink block */
+viewswitcher button { border: 2px solid transparent; }
+viewswitcher button { padding: 0 6px; }
+viewswitcher button label { font-family: "IBM Plex Mono", monospace; font-size: 11px; font-weight: 500; letter-spacing: 0; text-transform: uppercase; }
+viewswitcher button:hover { transform: none; box-shadow: none; background: @paper_3; }
+viewswitcher button:checked { background: @ink; color: @on_ink; }
+viewswitcherbar { background: @paper_1; border-top: 1px solid @rule; }
+
+/* dropdowns share the control border */
+dropdown > button, combobox > box > button { min-height: 28px; }
+dropdown > button label, row.combo .subtitle { text-transform: none; font-stretch: normal; letter-spacing: 0; font-weight: 500; }
+
+/* ---- fields (Field) */
+entry, spinbutton:not(.vertical), searchbar entry {
+  background: @paper_2; color: @ink; border: 2px solid @rule_strong; box-shadow: none; outline: none; min-height: 28px;
+}
+entry:focus-within, spinbutton:focus-within { border-color: @plate_cyan; box-shadow: 0 0 0 1px @plate_cyan; outline: none; }
+entry placeholder, entry > text > placeholder { color: @ink_3; }
+row.entry, row.spin { background: transparent; }
+/* inside a spin row the number is plain text; only its −/+ buttons are controls */
+row.spin spinbutton, row.spin spinbutton:focus-within { background: transparent; border: none; box-shadow: none; }
+row.spin spinbutton > text { font-family: "IBM Plex Mono", monospace; font-feature-settings: "tnum"; }
+row.entry:focus-within { box-shadow: inset 0 0 0 2px @plate_cyan; outline: none; }
+
+/* ---- panels and lists (Panel / Table) */
+.boxed-list, list.boxed-list, preferencesgroup .boxed-list {
+  background: @paper_1; border: none; border-top: 2px solid @ink; box-shadow: none;
+}
+.boxed-list > row { border-bottom: 1px solid @rule; }
+.boxed-list > row:last-child { border-bottom: none; }
+row.activatable:hover, .navigation-sidebar > row:hover { background: @paper_3; }
+row:focus-visible { outline: 2px solid @plate_cyan; outline-offset: -2px; }
+headerbar { background: @paper_1; box-shadow: inset 0 -1px @rule; }
+
+/* ---- cards and covers (PageTile) */
+.card { background: @paper_2; border: 2px solid @rule_strong; box-shadow: none; }
+/* halftone placeholder: the brand's one pattern, behind covers until they load */
+.halftone { background-color: @paper_2; background-image: radial-gradient(circle, @rule 28%, transparent 30%); background-size: 8px 8px; }
+flowboxchild { padding: 2px; }
+flowboxchild > box > overlay.card { transition: transform 90ms linear, box-shadow 90ms linear; }
+flowboxchild:hover > box > overlay.card { transform: translate(-2px, -2px); box-shadow: 3px 3px 0 0 @ink; }
+flowboxchild:focus-visible > box > overlay.card { outline: 2px solid @plate_cyan; outline-offset: 2px; }
+flowboxchild:hover, flowboxchild:selected { background: none; }
+
+/* status stamps (Tag) — unread count is information, not alarm: ink block, never proof */
+.badge { font-family: "IBM Plex Mono", monospace; font-size: 11px; font-weight: 600; letter-spacing: 0.1em;
+  background: @ink; color: @on_ink; padding: 2px 6px; font-feature-settings: "tnum"; }
+.tag-ok { color: @phosphor; } .tag-warn { color: @flag_text; } .tag-err { color: @proof_text; } .tag-run { color: @plate_cyan; }
+
+/* ---- floating surfaces: hard offset, no blur */
+popover > contents, popover.menu > contents {
+  background: @paper_2; border: 2px solid @rule_strong; box-shadow: 6px 6px 0 0 @shadow_float; padding: 6px;
+}
+popover > arrow { background: @paper_2; border: 2px solid @rule_strong; }
+popover.menu modelbutton { min-height: 28px; padding: 0 12px; }
+popover.menu modelbutton:hover { background: @paper_3; }
+dialog.floating > sheet, window.dialog, messagedialog {
+  background: @paper_2; border: 2px solid @rule_strong; box-shadow: 6px 6px 0 0 @shadow_float;
+}
+toast {
+  background: @paper_2; color: @ink; border: 2px solid @rule_strong; box-shadow: 6px 6px 0 0 @shadow_float;
+  font-family: "IBM Plex Mono", monospace; font-size: 12px;
+}
+tooltip, tooltip.background { background: @ink; color: @on_ink; font-family: "IBM Plex Mono", monospace; font-size: 11px; box-shadow: none; }
+
+/* ---- progress (Meter): ink cells on paper-3, never red */
+progressbar > trough { background: @paper_3; min-height: 8px; border: none; }
+progressbar > trough > progress { background: @ink; min-height: 8px; }
+scale > trough { background: @paper_3; min-height: 4px; }
+scale > trough > highlight { background: @ink; }
+scale > trough > slider { background: @ink; border: 2px solid @paper_0; min-width: 14px; min-height: 14px; box-shadow: none; }
+switch { border: 2px solid @rule_strong; background: @paper_3; }
+switch:checked { background: @plate_cyan; border-color: @plate_cyan; }
+switch > slider { background: @ink; box-shadow: none; }
+check, radio { border: 2px solid @rule_strong; background: @paper_2; }
+check:checked, radio:checked { background: @plate_cyan; border-color: @plate_cyan; color: @on_cyan; }
+spinner { color: @plate_cyan; }
+
+/* ---- reader: the page is the hero */
+.reader { background: @paper_0; }
