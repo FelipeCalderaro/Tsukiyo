@@ -2,8 +2,7 @@
 # AppImage entry point (SPEC §15.4). Persistent data lives in XDG dirs, never in $APPDIR (read-only).
 HERE="$(dirname "$(readlink -f "$0")")"
 export MANGA_RUNTIME_DIR="$HERE/runtime/suwayomi"
-# Set up by linuxdeploy-plugin-gtk (GDK pixbuf loaders, GSettings schemas, GTK modules).
-[ -f "$HERE/apprun-hooks/linuxdeploy-plugin-gtk.sh" ] && . "$HERE/apprun-hooks/linuxdeploy-plugin-gtk.sh"
+export GSETTINGS_SCHEMA_DIR="$HERE/usr/share/glib-2.0/schemas"
 export PATH="$HERE/usr/bin:$PATH"
 export LD_LIBRARY_PATH="$HERE/usr/lib:${LD_LIBRARY_PATH:-}"
 # Resolve file arguments before changing directory.

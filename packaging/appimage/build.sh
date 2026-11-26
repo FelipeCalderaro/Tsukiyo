@@ -16,7 +16,6 @@ mkdir -p "$TOOLS"
 fetch() { [ -s "$TOOLS/$1" ] || curl -fL --retry 3 -o "$TOOLS/$1" "$2"; chmod +x "$TOOLS/$1"; }
 # shortcut: linuxdeploy/appimagetool only publish rolling "continuous" builds; pin by checksum once a release pipeline exists.
 fetch linuxdeploy https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
-fetch linuxdeploy-plugin-gtk.sh https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh
 fetch appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
 
 cargo build --release --manifest-path "$REPO/Cargo.toml" --target-dir "$OUT/cargo"
@@ -41,8 +40,14 @@ DEPLOY_GTK_VERSION=4 "$TOOLS/linuxdeploy" --appdir "$APPDIR" \
   -e "$APPDIR/usr/bin/manga-desktop" \
   "${HELPERS[@]}" \
   -d "$REPO/packaging/appimage/manga-desktop.desktop" \
-  -i "$REPO/packaging/appimage/manga-desktop.svg" \
-  --plugin gtk
+  -i "$REPO/packaging/appimage/manga-desktop.svg"
+
+# GTK's own GSettings schemas. (linuxdeploy-plugin-gtk isn't used: it fails on GTK ≥ 4.20, which has no
+# lib/gtk-4.0 modules dir, and its other jobs — typelibs, pixbuf loaders — don't apply to this Rust/glycin build.)
+SCHEMAS="$APPDIR/usr/share/glib-2.0/schemas"
+mkdir -p "$SCHEMAS"
+cp /usr/share/glib-2.0/schemas/org.gtk.gtk4.*.gschema.xml "$SCHEMAS/"
+glib-compile-schemas "$SCHEMAS"
 
 # Point libwebkitgtk's absolute helper path at the AppDir: "/usr/" -> "././/" keeps the string length (binary patch),
 # and AppRun cd's into $APPDIR/usr so the now-relative path resolves there.
