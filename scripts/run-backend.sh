@@ -2,7 +2,7 @@
 # Run the bundled Suwayomi on loopback with app-owned data dir. Single instance via flock.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)/runtime/suwayomi"
-DATA="${XDG_DATA_HOME:-$HOME/.local/share}/manga-desktop/backend"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/tsukiyo/backend"
 PORT="${MANGA_BACKEND_PORT:-4567}"
 mkdir -p "$DATA"
 exec 9>"$DATA/.lock"

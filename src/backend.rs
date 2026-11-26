@@ -146,7 +146,7 @@ impl Client {
 
 pub fn data_dir() -> PathBuf {
     let base = env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".local/share"));
-    base.join("manga-desktop")
+    base.join("tsukiyo")
 }
 
 /// Owns the backend process when we spawned it; dropping it shuts the backend down.

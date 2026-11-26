@@ -1,11 +1,11 @@
-//! ~/.config/manga-desktop/{config,shortcuts}.toml (SPEC §12.2, §9.7).
+//! ~/.config/tsukiyo/{config,shortcuts}.toml (SPEC §12.2, §9.7).
 //! shortcut: flat `key = value` lines only (no tables/arrays), enough for these two files; switch to the toml crate if they grow sections.
 use gtk::{gdk, glib};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-fn dir() -> PathBuf {
-    glib::user_config_dir().join("manga-desktop")
+pub fn dir() -> PathBuf {
+    glib::user_config_dir().join("tsukiyo")
 }
 
 fn parse(text: &str) -> HashMap<String, String> {

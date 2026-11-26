@@ -1,4 +1,4 @@
-/* Inkwright design system for Manga Desktop. Colors come from @define-color tokens set in theme.rs (two themes).
+/* Inkwright design system for Tsukiyo. Colors come from @define-color tokens set in theme.rs (two themes).
    Square and ruled: radius-0 everywhere, 2px rules enclose controls, 1px hairlines separate, hard shadows only.
    Proof red only for errors/destructive/active; plate-cyan for focus and selection. */
 

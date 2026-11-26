@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build MangaDesktop-x86_64.AppImage (SPEC §15). Run on the oldest distro you want to support:
+# Build Tsukiyo-x86_64.AppImage (SPEC §15). Run on the oldest distro you want to support:
 #   packaging/appimage/docker-build.sh   (Ubuntu 24.04 baseline, glibc 2.39)  — recommended for releases
 #   packaging/appimage/build.sh          (host build; only runs on distros with this host's glibc or newer)
 # Needs: cargo, GTK4/libadwaita/WebKitGTK-6.0 dev packages, patchelf, curl, file. Downloads linuxdeploy + appimagetool.
@@ -22,7 +22,7 @@ cargo build --release --manifest-path "$REPO/Cargo.toml" --target-dir "$OUT/carg
 
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/runtime/suwayomi"
-install -m755 "$OUT/cargo/release/manga-desktop" "$APPDIR/usr/bin/"
+install -m755 "$OUT/cargo/release/tsukiyo" "$APPDIR/usr/bin/"
 # Backend: JRE + server jar only (the upstream tarball's electron/launcher are not used).
 cp -a "$REPO/runtime/suwayomi/jre" "$REPO/runtime/suwayomi/bin" "$REPO/runtime/suwayomi/VERSION" "$APPDIR/runtime/suwayomi/"
 cp "$REPO/LICENSE-THIRD-PARTY.md" "$APPDIR/" 2>/dev/null || true
@@ -37,10 +37,10 @@ rm -f "$APPDIR/usr/$LIBDIR_REL/MiniBrowser"
 HELPERS=()
 for x in "$APPDIR/usr/$LIBDIR_REL"/WebKit*Process "$APPDIR/usr/$LIBDIR_REL"/injected-bundle/*.so; do HELPERS+=("--deploy-deps-only=$x"); done
 DEPLOY_GTK_VERSION=4 "$TOOLS/linuxdeploy" --appdir "$APPDIR" \
-  -e "$APPDIR/usr/bin/manga-desktop" \
+  -e "$APPDIR/usr/bin/tsukiyo" \
   "${HELPERS[@]}" \
-  -d "$REPO/packaging/appimage/manga-desktop.desktop" \
-  -i "$REPO/packaging/appimage/manga-desktop.svg"
+  -d "$REPO/packaging/appimage/tsukiyo.desktop" \
+  -i "$REPO/packaging/appimage/tsukiyo.svg"
 
 # GTK's own GSettings schemas. (linuxdeploy-plugin-gtk isn't used: it fails on GTK ≥ 4.20, which has no
 # lib/gtk-4.0 modules dir, and its other jobs — typelibs, pixbuf loaders — don't apply to this Rust/glycin build.)
@@ -62,6 +62,6 @@ install -m755 "$REPO/packaging/appimage/AppRun" "$APPDIR/AppRun"
 mkdir -p "$APPDIR/runtime/suwayomi/jre/bin/extensions"
 chmod -R a+rX "$APPDIR"
 # Top-level icon → .DirIcon (file-manager thumbnail of the AppImage).
-rsvg-convert -w 256 -h 256 "$REPO/packaging/appimage/manga-desktop.svg" -o "$APPDIR/manga-desktop.png"
-ARCH=x86_64 "$TOOLS/appimagetool" --no-appstream "$APPDIR" "$OUT/MangaDesktop-x86_64.AppImage"
-echo "Built $OUT/MangaDesktop-x86_64.AppImage"
+rsvg-convert -w 256 -h 256 "$REPO/packaging/appimage/tsukiyo.svg" -o "$APPDIR/tsukiyo.png"
+ARCH=x86_64 "$TOOLS/appimagetool" --no-appstream "$APPDIR" "$OUT/Tsukiyo-x86_64.AppImage"
+echo "Built $OUT/Tsukiyo-x86_64.AppImage"

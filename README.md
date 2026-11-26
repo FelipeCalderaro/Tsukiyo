@@ -1,4 +1,6 @@
-# Manga Desktop
+<img src="packaging/appimage/tsukiyo.svg" width="96" alt="Tsukiyo icon">
+
+# Tsukiyo
 
 **A native Linux reader for manga, webtoons, comics and ebooks.** Use the extension sources you already know from Mihon and Tachiyomi, keep your library and reading progress in one place, and read offline. It ships as a single AppImage and never sends your data anywhere.
 
@@ -11,13 +13,13 @@
 
 ## Install
 
-Download `MangaDesktop-x86_64.AppImage` (or build it, see below), then install it for your user:
+Download `Tsukiyo-x86_64.AppImage` (or build it, see below), then install it for your user:
 
 ```bash
 scripts/install-desktop.sh        # copies it to ~/Applications and adds it to your app launcher
 ```
 
-It shows up in the launcher as **Manga Desktop**. You can also run the AppImage directly: `chmod +x MangaDesktop-x86_64.AppImage && ./MangaDesktop-x86_64.AppImage`.
+It shows up in the launcher as **Tsukiyo**. If [AppImageLauncher](https://github.com/TheAssassin/AppImageLauncher) is installed, the script hands the AppImage to it instead, so you get a single launcher entry. You can also run the AppImage directly: `chmod +x Tsukiyo-x86_64.AppImage && ./Tsukiyo-x86_64.AppImage`.
 
 You don't need Java, Docker or anything else installed; everything comes inside the AppImage. On first launch, the app downloads a small web runtime (~250 MB) that some sources need to get past their browser checks.
 
@@ -57,7 +59,7 @@ The reader remembers its mode, direction and scaling for each series. By default
 | `O` · `Enter` | Show or hide the controls |
 | `Esc` | Leave fullscreen, then go back |
 
-Shortcuts can be changed in `~/.config/manga-desktop/shortcuts.toml`, one `action = Key Key` per line (for example `next = space j`). **Settings → Reader → Keyboard shortcuts** lists every action.
+Shortcuts can be changed in `~/.config/tsukiyo/shortcuts.toml`, one `action = Key Key` per line (for example `next = space j`). **Settings → Reader → Keyboard shortcuts** lists every action.
 
 Local files work too: use the open button in **Library** for CBZ, ZIP, CBR, CB7 and CBT archives, image folders, ebooks and PDFs. PDFs open in [Zathura](https://pwmt.org/projects/zathura/) if it's installed. Any downloaded chapter can also be opened in Zathura, exported as CBZ, or revealed in your file manager from its ⋮ menu.
 
@@ -71,12 +73,12 @@ Two themes: **Night shift** (dark, the default) and **Newsprint** (light), or fo
 
 ## Your data
 
-- Everything is stored on your machine in `~/.local/share/manga-desktop/`, never inside the AppImage. Updating or deleting the AppImage leaves your library alone.
+- Everything is stored on your machine in `~/.local/share/tsukiyo/`, never inside the AppImage. Data from versions named "Manga Desktop" (`~/.local/share/manga-desktop/` and friends) moves over automatically on first launch. Updating or deleting the AppImage leaves your library alone.
 - The built-in server listens only on your own machine (`127.0.0.1`). There's no telemetry and no account.
 - Extensions are third-party code that runs with your user's permissions. Install them only from repositories you trust. The Extensions screen shows each one's package name, version and repository.
 - **Settings → Backup & restore** creates a full backup at any time. **Export diagnostics** saves logs with cookie, token and password lines removed.
 
-Advanced options live in `~/.config/manga-desktop/config.toml`:
+Advanced options live in `~/.config/tsukiyo/config.toml`:
 
 ```toml
 port = 4567             # built-in server port

@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Manga Desktop
+Name=Tsukiyo
 Comment=Read manga, comics and ebooks
-Exec=manga-desktop %F
-Icon=manga-desktop
+Exec=tsukiyo %F
+Icon=tsukiyo
 Categories=Graphics;Viewer;
 MimeType=application/vnd.comicbook+zip;application/vnd.comicbook-rar;application/x-cbr;application/x-cb7;application/x-cbz;application/epub+zip;application/x-mobipocket-ebook;application/x-fictionbook+xml;
 Terminal=false
-StartupWMClass=io.github.tsukiyo.MangaDesktop
+StartupWMClass=io.github.tsukiyo.Tsukiyo

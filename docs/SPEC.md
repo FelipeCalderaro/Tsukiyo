@@ -1,6 +1,6 @@
 # SPEC.md — Native Linux Manga & Ebook Platform
 
-**Working title:** Manga Desktop  
+**Working title:** Tsukiyo  
 **Project type:** Native Linux desktop application  
 **Primary target:** Linux x86_64  
 **Distribution:** AppImage (Type 2)  
@@ -462,7 +462,7 @@ Persistent user data must never live inside the AppImage.
 # 4. High-Level System Architecture
 
 ```text
-                         MANGA DESKTOP
+                            TSUKIYO   
                        Native Linux Client
                        Rust + GTK4 + Relm4
                                 |
@@ -610,7 +610,7 @@ The backend should use a dedicated application data directory.
 Example:
 
 ```text
-~/.local/share/manga-desktop/
+~/.local/share/tsukiyo/
     backend/
         config/
         database/
@@ -1239,7 +1239,7 @@ Do not directly manipulate Suwayomi's database.
 ## 12.2 Suggested directory structure
 
 ```text
-~/.local/share/manga-desktop/
+~/.local/share/tsukiyo/
 ├── app.db
 ├── backend/
 │   ├── config/
@@ -1258,7 +1258,7 @@ Do not directly manipulate Suwayomi's database.
 Configuration:
 
 ```text
-~/.config/manga-desktop/
+~/.config/tsukiyo/
 ├── config.toml
 ├── reader.toml
 └── shortcuts.toml
@@ -1522,15 +1522,15 @@ The user should not need:
 ## 15.2 Proposed structure
 
 ```text
-MangaDesktop.AppImage
+Tsukiyo.AppImage
 │
 ├── AppRun
-├── manga-desktop.desktop
-├── manga-desktop.png
+├── tsukiyo.desktop
+├── tsukiyo.png
 │
 ├── usr/
 │   ├── bin/
-│   │   └── manga-desktop
+│   │   └── tsukiyo
 │   │
 │   ├── lib/
 │   │   ├── GTK dependencies
@@ -2119,7 +2119,7 @@ The preferred approach is to let users configure extension repositories and inst
 Suggested project layout:
 
 ```text
-manga-desktop/
+tsukiyo/
 │
 ├── Cargo.toml
 ├── Cargo.lock
@@ -2332,7 +2332,7 @@ Implemented in `src/` (single crate, about 3.9k lines) and verified against Suwa
   - Library: sort direction toggle and Ctrl+F.
 - **AppImage.** `packaging/appimage/build.sh` produces a 294 MB Type 2 AppImage. Verified on the host (Arch, glibc 2.44):
   - The backend starts from the bundled JRE inside the image mount, with no system Java.
-  - Data goes to `~/.local/share/manga-desktop`.
+  - Data goes to `~/.local/share/tsukiyo`.
   - A file argument opens the EPUB in the bundled WebKitGTK (the helper-path patch works) with book scripts blocked.
   - Quitting stops the backend and unmounts the image.
 

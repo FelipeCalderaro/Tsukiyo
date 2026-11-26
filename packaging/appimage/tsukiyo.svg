@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Tsukiyo (月夜, moonlit night): crescent moon over an open book. Inkwright palette: ink, paper, one proof-red mark. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1c1d24"/>
+      <stop offset="1" stop-color="#0e0e0d"/>
+    </linearGradient>
+    <mask id="crescent">
+      <circle cx="64" cy="44" r="24" fill="#fff"/>
+      <circle cx="75" cy="36" r="21" fill="#000"/>
+    </mask>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="22" fill="url(#sky)"/>
+  <circle cx="30" cy="28" r="1.6" fill="#edeae2" opacity=".7"/>
+  <circle cx="98" cy="22" r="1.2" fill="#edeae2" opacity=".6"/>
+  <circle cx="104" cy="56" r="1.4" fill="#edeae2" opacity=".5"/>
+  <circle cx="22" cy="62" r="1.1" fill="#edeae2" opacity=".5"/>
+  <rect x="40" y="20" width="48" height="48" fill="#edeae2" mask="url(#crescent)"/>
+  <!-- open book -->
+  <path d="M64 82 C52 75 36 74 20 77 V106 C36 103 52 104 64 111 Z" fill="#edeae2"/>
+  <path d="M64 82 C76 75 92 74 108 77 V106 C92 103 76 104 64 111 Z" fill="#d9d5ca"/>
+  <path d="M28 85c10-1.5 20-.5 29 3M28 93c10-1.5 20-.5 29 3M71 88c9-3.5 19-4.5 29-3M71 96c9-3.5 19-4.5 29-3" stroke="#0e0e0d" stroke-opacity=".35" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+  <path d="M64 82 V111" stroke="#ff4a2e" stroke-width="3.5"/>
+</svg>

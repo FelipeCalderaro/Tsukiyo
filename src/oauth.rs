@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const PATH: &str = "/tracker/login/oauth";
-const PAGE: &str = "<!doctype html><meta charset=utf-8><title>Manga Desktop</title>\
+const PAGE: &str = "<!doctype html><meta charset=utf-8><title>Tsukiyo</title>\
 <body style='font:16px monospace;background:#0e0e0d;color:#edeae2;padding:48px'>[RUN] finishing login…\
 <script>fetch('/done?u='+encodeURIComponent(location.href)).then(r=>{document.body.textContent=r.ok?'[OK] Logged in. You can close this tab.':'[ERR] Login failed, see the app.'})</script>";
 
@@ -50,7 +50,7 @@ pub fn prepare(auth_url: &str, tracker_id: i64, tracker_name: &str) -> Result<(T
     let port = listener.local_addr()?.port();
     let state = serde_json::json!({
         "redirectUrl": format!("http://127.0.0.1:{port}{PATH}"),
-        "clientName": "Manga Desktop",
+        "clientName": "Tsukiyo",
         "trackerId": tracker_id,
         "trackerName": tracker_name,
     });

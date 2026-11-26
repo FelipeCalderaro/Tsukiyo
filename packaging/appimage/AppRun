@@ -12,4 +12,4 @@ for a in "$@"; do
 done
 # libwebkitgtk was patched to find its helper processes relative to $APPDIR/usr (see build.sh).
 cd "$HERE/usr" || exit 1
-exec "$HERE/usr/bin/manga-desktop" "$@"
+exec "$HERE/usr/bin/tsukiyo" "$@"

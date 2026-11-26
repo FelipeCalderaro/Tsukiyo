@@ -91,7 +91,7 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
     g.add(&spin(ctx, "Decoded page cache", "Pages kept in memory (memory budget)", "md.reader.cache_pages", 12, 3.0, 100.0));
     g.add(&spin(ctx, "Webtoon width (px)", "Max width in vertical mode; +/− adjust it while reading", "md.reader.webtoon_width", 900, 200.0, 8000.0));
     let keys = crate::config::ACTIONS.iter().map(|(a, k)| format!("{a} = {k}")).collect::<Vec<_>>().join("\n");
-    let (r, b) = button_row("Keyboard shortcuts", "Edit ~/.config/manga-desktop/shortcuts.toml (one `action = Key Key` per line), then restart", "Show defaults");
+    let (r, b) = button_row("Keyboard shortcuts", "Edit ~/.config/tsukiyo/shortcuts.toml (one `action = Key Key` per line), then restart", "Show defaults");
     let c = ctx.clone();
     b.connect_clicked(move |_| {
         let l = gtk::Label::builder().label(&keys).selectable(true).xalign(0.0).margin_start(12).margin_end(12).margin_bottom(12).build();
@@ -208,7 +208,7 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
     for w in [dl_path.upcast_ref::<gtk::Widget>(), flare.upcast_ref(), flare_url.upcast_ref(), interval.upcast_ref(), auto_dl.upcast_ref(), parallel.upcast_ref()] {
         backend.add(w);
     }
-    backend.add(&row("Port, remote access, JVM heap", "~/.config/manga-desktop/config.toml: port = 4567, remote_access = false, jvm_max_heap = \"1g\" (restart to apply)"));
+    backend.add(&row("Port, remote access, JVM heap", "~/.config/tsukiyo/config.toml: port = 4567, remote_access = false, jvm_max_heap = \"1g\" (restart to apply)"));
     let set = {
         let ctx = ctx.clone();
         move |patch: Value| ctx.run(move |c| c.gql("mutation($s:PartialSettingsTypeInput!){setSettings(input:{settings:$s}){clientMutationId}}", json!({"s": patch})), |_| ())
@@ -253,7 +253,7 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
         let c2 = c.clone();
         c.run(|cl| {
             let url = s(&cl.gql("mutation{createBackup(input:{}){url}}", json!({}))?["createBackup"]["url"]);
-            let name = url.rsplit('/').next().unwrap_or("manga-desktop.tachibk").to_string();
+            let name = url.rsplit('/').next().unwrap_or("tsukiyo.tachibk").to_string();
             Ok((name, cl.bytes(&url)?))
         }, move |(name, bytes)| save_bytes(&c2, &name, bytes));
     });
@@ -309,7 +309,7 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
     let c = ctx.clone();
     b.connect_clicked(move |_| {
         let c2 = c.clone();
-        c.run(|_| diagnostics_zip(), move |bytes| save_bytes(&c2, "manga-desktop-diagnostics.zip", bytes));
+        c.run(|_| diagnostics_zip(), move |bytes| save_bytes(&c2, "tsukiyo-diagnostics.zip", bytes));
     });
     g.add(&r);
     page.add(&g);

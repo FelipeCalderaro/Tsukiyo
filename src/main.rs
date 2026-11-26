@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-pub const APP_ID: &str = "io.github.tsukiyo.MangaDesktop";
+pub const APP_ID: &str = "io.github.tsukiyo.Tsukiyo";
 
 /// Shared handles every screen needs. Cheap to clone.
 #[derive(Clone)]
@@ -78,7 +78,7 @@ impl Ctx {
 }
 
 pub fn cache_dir() -> PathBuf {
-    glib::user_cache_dir().join("manga-desktop")
+    glib::user_cache_dir().join("tsukiyo")
 }
 
 /// Decode image bytes after checking dimensions (SPEC §16.4: validate before allocating).
@@ -171,7 +171,18 @@ pub fn flowbox() -> gtk::FlowBox {
     gtk::FlowBox::builder().homogeneous(true).selection_mode(gtk::SelectionMode::None).activate_on_single_click(true).valign(gtk::Align::Start).row_spacing(12).column_spacing(12).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build()
 }
 
+/// One-time move of data/config/cache from the pre-rename "manga-desktop" dirs.
+fn migrate_old_dirs() {
+    for new in [backend::data_dir(), config::dir(), cache_dir()] {
+        let old = new.with_file_name("manga-desktop");
+        if old.is_dir() && !new.exists() {
+            let _ = std::fs::rename(&old, &new);
+        }
+    }
+}
+
 fn main() -> glib::ExitCode {
+    migrate_old_dirs();
     theme::register_fonts();
     let app = adw::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::HANDLES_OPEN).build();
     let backend: Rc<RefCell<Option<Backend>>> = Rc::default();
@@ -214,7 +225,7 @@ fn build(app: &adw::Application, backend: &Rc<RefCell<Option<Backend>>>, ctx_cel
     let nav = adw::NavigationView::new();
     let toasts = adw::ToastOverlay::new();
     toasts.set_child(Some(&nav));
-    let window = adw::ApplicationWindow::builder().application(app).title("Manga Desktop").default_width(1200).default_height(850).content(&toasts).build();
+    let window = adw::ApplicationWindow::builder().application(app).title("Tsukiyo").default_width(1200).default_height(850).content(&toasts).build();
     let ctx = Ctx { client: Client::new(&config.port), window: window.clone(), nav: nav.clone(), toasts, prefs: Rc::default(), keys: Rc::new(config::Keymap::load()) };
     *ctx_cell.borrow_mut() = Some(ctx.clone());
 
@@ -222,7 +233,7 @@ fn build(app: &adw::Application, backend: &Rc<RefCell<Option<Backend>>>, ctx_cel
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&adw::HeaderBar::new());
     tv.set_content(Some(&starting));
-    nav.add(&adw::NavigationPage::builder().tag("starting").title("Manga Desktop").child(&tv).build());
+    nav.add(&adw::NavigationPage::builder().tag("starting").title("Tsukiyo").child(&tv).build());
     window.present();
 
     let (backend, ctx_cell, pending) = (backend.clone(), ctx_cell.clone(), pending.clone());
@@ -304,7 +315,7 @@ fn show_main(ctx: &Ctx) {
     bp.add_setter(&header, "show-title", Some(&false.to_value()));
     bp.add_setter(&bar, "reveal", Some(&true.to_value()));
     ctx.window.add_breakpoint(bp);
-    ctx.nav.replace(&[adw::NavigationPage::builder().tag("main").title("Manga Desktop").child(&tv).build()]);
+    ctx.nav.replace(&[adw::NavigationPage::builder().tag("main").title("Tsukiyo").child(&tv).build()]);
     refresh();
     #[cfg(debug_assertions)]
     debug_hooks(ctx, &stack);
