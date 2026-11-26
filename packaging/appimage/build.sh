@@ -47,7 +47,7 @@ DEPLOY_GTK_VERSION=4 "$TOOLS/linuxdeploy" --appdir "$APPDIR" \
 # Point libwebkitgtk's absolute helper path at the AppDir: "/usr/" -> "././/" keeps the string length (binary patch),
 # and AppRun cd's into $APPDIR/usr so the now-relative path resolves there.
 WK_LIB=$(find "$APPDIR/usr/lib" -name 'libwebkitgtk-6.0.so*' -type f | head -1)
-grep -q "/usr/$LIBDIR_REL" "$WK_LIB" || { echo "helper path not found in $WK_LIB" >&2; exit 1; }
+grep -aq "/usr/$LIBDIR_REL" "$WK_LIB" || { echo "helper path not found in $WK_LIB" >&2; exit 1; }
 sed -i -e "s|/usr/$LIBDIR_REL|././/$LIBDIR_REL|g" "$WK_LIB"
 
 install -m755 "$REPO/packaging/appimage/AppRun" "$APPDIR/AppRun"
