@@ -186,6 +186,8 @@ struct R {
     failed: RefCell<HashMap<usize, String>>,
     save_gen: Cell<u64>,
     restore_frac: Cell<f64>,
+    /// Vertical mode: a scroll_to is waiting for layout; scroll events until then are not reading progress.
+    restoring: Cell<bool>,
     view: PageView,
     stack: gtk::Stack,
     vscroll: gtk::ScrolledWindow,
@@ -512,19 +514,30 @@ impl R {
 
     fn scroll_to(self: &Rc<Self>, i: usize, frac: f64) {
         self.request(i);
+        self.restoring.set(true);
         let weak = Rc::downgrade(self);
         let tries = Cell::new(0);
-        // Wait until the column is laid out (non-zero size), so page bounds are real.
+        // Wait until the column is laid out (non-zero size), so page bounds are real. A position inside the page
+        // also needs the page's own image: placeholders are 1.45 × width, real webtoon pages often several times that.
         self.vbox.add_tick_callback(move |_, _| {
             let Some(me) = weak.upgrade() else { return glib::ControlFlow::Break };
             tries.set(tries.get() + 1);
+            let total: f64 = me.vpics.borrow().iter().map(|p| p.height_request() as f64).sum();
+            let real = |h: f64| frac == 0.0 || me.vpics.borrow().get(i).is_some_and(|p| p.paintable().is_some() && (h - p.height_request() as f64).abs() < 1.0);
+            let give_up = tries.get() > if frac == 0.0 { 120 } else { 900 }; // ~2 s / ~15 s at 60 fps
             match me.page_bounds(i) {
-                Some((y, h)) if h > 0.0 && me.vscroll.vadjustment().upper() > 0.0 => {
+                // The adjustment (and the column's allocation) lag the pages' size requests by a frame or more; setting
+                // a value before they catch up clamps it to the old, shorter height.
+                Some((y, h)) if h > 0.0 && me.vscroll.vadjustment().upper() + 1.0 >= total && (real(h) || give_up) => {
                     me.vscroll.vadjustment().set_value(y + frac * h);
+                    me.restoring.set(false);
                     me.on_vscroll();
                     glib::ControlFlow::Break
                 }
-                _ if tries.get() > 120 => glib::ControlFlow::Break,
+                _ if give_up => {
+                    me.restoring.set(false);
+                    glib::ControlFlow::Break
+                }
                 _ => glib::ControlFlow::Continue,
             }
         });
@@ -546,7 +559,8 @@ impl R {
         let adj = self.vscroll.vadjustment();
         let probe = adj.value() + adj.page_size() * 0.3;
         let n = self.n();
-        let cur = (0..n).find(|&i| self.page_bounds(i).is_some_and(|(y, h)| probe >= y && probe < y + h)).unwrap_or(self.cur.get());
+        let found = || (0..n).find(|&i| self.page_bounds(i).is_some_and(|(y, h)| probe >= y && probe < y + h));
+        let cur = if self.restoring.get() { None } else { found() }.unwrap_or(self.cur.get());
         if cur != self.cur.get() {
             let (old, new) = (self.seg_of(self.cur.get()), self.seg_of(cur));
             if new.chapter > old.chapter {
@@ -577,6 +591,7 @@ impl R {
     // ------------------------------------------------ mode/fit/direction
     fn apply_mode(self: &Rc<Self>) {
         let v = self.mode.get() == Mode::Vertical;
+        self.restoring.set(false); // a pending vertical restore's tick callback stops running once its view is hidden
         for w in &self.paged_controls {
             w.set_visible(!v);
         }
@@ -625,19 +640,23 @@ impl R {
 
     fn save_now(&self) {
         let cur = self.cur.get();
-        if self.n() == 0 {
+        if self.n() == 0 || self.restoring.get() {
             return;
         }
         let seg = self.seg_of(cur);
         let n = seg.len;
         let last = self.shown(cur).last().copied().unwrap_or(cur) - seg.start;
-        let local = cur - seg.start;
-        let frac = if self.mode.get() == Mode::Vertical {
-            let adj = self.vscroll.vadjustment();
-            self.page_bounds(cur).map_or(0.0, |(y, h)| ((adj.value() - y) / h.max(1.0)).clamp(0.0, 1.0))
+        // Vertical: save the page at the top of the viewport and how far into it the top is, which is exactly what
+        // scroll_to restores (`cur` is probed lower down the viewport and would drift the position on every reopen).
+        let (cur, frac) = if self.mode.get() == Mode::Vertical {
+            let top = self.vscroll.vadjustment().value();
+            (seg.start..seg.start + seg.len)
+                .find_map(|i| self.page_bounds(i).filter(|&(y, h)| top >= y && top < y + h).map(|(y, h)| (i, ((top - y) / h.max(1.0)).clamp(0.0, 1.0))))
+                .unwrap_or((cur, 0.0))
         } else {
-            0.0
+            (cur, 0.0)
         };
+        let local = cur - seg.start;
         let o = self.o.borrow();
         if let Some(path) = &o.local {
             return self.ctx.set_pref(&format!("md.local.{}", path.display()), &format!("{local} {frac:.4}"));
@@ -1016,6 +1035,7 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
         failed: Default::default(),
         save_gen: Cell::new(0),
         restore_frac: Cell::new(0.0),
+        restoring: Cell::new(false),
         view: view.clone(),
         stack,
         vscroll: vscroll.clone(),

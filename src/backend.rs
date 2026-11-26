@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 use std::env;
 use std::fs::{self, File};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -149,6 +149,29 @@ pub fn data_dir() -> PathBuf {
     base.join("tsukiyo")
 }
 
+/// Stop backends whose command line names our data dir. Returns false if none was found.
+fn stop_orphan(data: &Path) -> bool {
+    let needle = format!(".rootDir={}\0", data.display());
+    let pids: Vec<String> = fs::read_dir("/proc").into_iter().flatten().flatten()
+        .filter(|e| fs::read(e.path().join("cmdline")).is_ok_and(|c| String::from_utf8_lossy(&c).contains(&needle)))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    if pids.is_empty() {
+        return false;
+    }
+    for sig in ["-TERM", "-KILL"] {
+        let _ = Command::new("kill").arg(sig).args(&pids).status();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(10) {
+            if pids.iter().all(|p| !Path::new("/proc").join(p).exists()) {
+                return true;
+            }
+            sleep(Duration::from_millis(200));
+        }
+    }
+    true
+}
+
 /// Owns the backend process when we spawned it; dropping it shuts the backend down.
 pub struct Backend {
     child: Option<Child>,
@@ -157,14 +180,21 @@ pub struct Backend {
 
 impl Backend {
     /// Reuse a backend already answering on the port, else spawn the bundled one and wait until ready.
+    /// Whoever owns our backend holds `.lock` (this app or scripts/run-backend.sh). One answering while the lock is
+    /// free is an orphan of a crashed/killed app, possibly running from an unmounted AppImage, so it gets replaced.
     pub fn start(client: &Client, cfg: &crate::config::Config) -> Result<Self> {
-        if client.ready() {
-            return Ok(Backend { child: None, _lock: None });
-        }
         let data = data_dir().join("backend");
         fs::create_dir_all(&data)?;
         let lock = File::create(data.join(".lock"))?;
-        lock.try_lock().map_err(|_| format!("{} is held by another process but no backend answers on port {}", data.join(".lock").display(), client.port))?;
+        if lock.try_lock().is_err() {
+            if client.ready() {
+                return Ok(Backend { child: None, _lock: None });
+            }
+            return Err(format!("{} is held by another process but no backend answers on port {}", data.join(".lock").display(), client.port).into());
+        }
+        if client.ready() && !stop_orphan(&data) {
+            return Ok(Backend { child: None, _lock: None }); // not ours (e.g. a user-run Suwayomi): reuse as before
+        }
         // shortcut: dev default points at the repo's runtime/, AppRun sets MANGA_RUNTIME_DIR once packaged (Phase 6).
         let root = PathBuf::from(env::var("MANGA_RUNTIME_DIR").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/runtime/suwayomi").into()));
         let log_path = data.join("stdout.log");
