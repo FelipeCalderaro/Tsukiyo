@@ -2336,7 +2336,7 @@ Implemented in `src/` (single crate, about 3.9k lines) and verified against Suwa
   - A file argument opens the EPUB in the bundled WebKitGTK (the helper-path patch works) with book scripts blocked.
   - Quitting stops the backend and unmounts the image.
 
-  linuxdeploy-plugin-gtk is replaced by a direct schema install, because it breaks on GTK ≥ 4.20. The Ubuntu 24.04 baseline build (`docker-build.sh`) has not been run.
+  linuxdeploy-plugin-gtk is replaced by a direct schema install, because it breaks on GTK ≥ 4.20. The build finishes with no appimagetool warnings (permissions, `.DirIcon`). The Ubuntu 24.04 baseline build (`docker-build.sh`) has not been run.
 
 - **Visual design.** The app follows the Inkwright design system (claude.ai artifact `HwknCFVuLstpR86xUh6UJA`). `src/theme.rs` holds both themes, Night shift (default) and Newsprint, generated from its color tokens. They are exposed as libadwaita CSS variables and `@define-color` names. `resources/style.css` applies the component rules: radius 0, 2px ruled controls, hard-offset shadows, plate-cyan focus, proof red only for errors and destructive actions, mono metadata, and a halftone cover placeholder. Archivo and IBM Plex Mono are bundled and registered with fontconfig at startup, with no network use. Lucide icons are not bundled; Adwaita symbolic icons stand in.
 
