@@ -682,10 +682,14 @@ impl R {
                     let frac = it.next().and_then(|x| x.parse().ok()).unwrap_or(0.0);
                     return Ok((Pages::open(&p)?, page, frac));
                 }
-                let (id, last) = ch.ok_or("no chapter")?;
+                let (id, _stale) = ch.ok_or("no chapter")?;
                 let pages = c.pages(id)?;
-                let meta = c.gql("query($i:Int!){chapter(id:$i){meta{key value}}}", json!({"i": id}))?;
-                let frac = crate::arr(&meta["chapter"]["meta"]).iter().find(|m| m["key"] == "md.scroll").and_then(|m| s(&m["value"]).parse().ok()).unwrap_or(0.0);
+                // Read the saved position fresh: the chapter list we were opened with may predate the last session.
+                let ch = &c.gql("query($i:Int!){chapter(id:$i){isRead lastPageRead meta{key value}}}", json!({"i": id}))?["chapter"];
+                let (read, last) = (ch["isRead"] == true, ch["lastPageRead"].as_u64().unwrap_or(0) as usize);
+                let frac = crate::arr(&ch["meta"]).iter().find(|m| m["key"] == "md.scroll").and_then(|m| s(&m["value"]).parse().ok()).unwrap_or(0.0);
+                // A finished chapter starts over; an unfinished one resumes at its page and scroll offset.
+                let (last, frac) = if read && last + 1 >= pages.len() { (0, 0.0) } else { (last, frac) };
                 Ok((Pages::Remote(pages), last, frac))
             },
             move |(pages, start, frac)| {
@@ -839,6 +843,12 @@ impl R {
             "first" => self.go(0, false),
             "last" => self.go(self.n().saturating_sub(1), false),
             "next_chapter" => self.switch_chapter(1),
+            "cycle_mode" => self.mode_dd.set_selected((self.mode_dd.selected() + 1) % 3),
+            "toggle_direction" => {
+                if let Some(d) = self.paged_controls.get(1).and_then(|w| w.downcast_ref::<gtk::DropDown>()) {
+                    d.set_selected(1 - d.selected().min(1));
+                }
+            }
             "autoscroll" => {
                 let on = self.autoscroll.borrow().is_none();
                 self.set_autoscroll(on);

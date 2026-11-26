@@ -125,14 +125,21 @@ pub fn open(ctx: &Ctx, manga_id: i64) {
     let f2 = f.clone();
     refresh.connect_clicked(move |_| f2(true));
     header.pack_end(&refresh);
-    // Show what the backend has first (works offline), then refresh from the source if never fetched.
-    f(false);
+    // The `shown` handler below loads what the backend has (works offline); refresh from the source if never fetched.
     let (ctx4, f3) = (ctx.clone(), f.clone());
     ctx.run(move |c| Ok(c.gql("query($i:Int!){manga(id:$i){initialized chapters{totalCount}}}", json!({"i": manga_id}))?), move |v| {
         if v["manga"]["initialized"] != true || v["manga"]["chapters"]["totalCount"] == 0 {
             f3(true);
         }
         let _ = ctx4;
+    });
+    // Coming back from the reader: reload so read state, saved pages and "Continue ch.N" are current.
+    let r2 = reload.clone();
+    page.connect_shown(move |_| {
+        let f = r2.borrow().clone();
+        if let Some(f) = f {
+            f(false);
+        }
     });
     // Drop the reload closure (it references widgets) when the page goes away.
     page.connect_hidden(move |p| {
