@@ -27,8 +27,7 @@ To remove it: `scripts/install-desktop.sh --uninstall`. This keeps your library.
 
 ## Getting started
 
-1. **Add a repository.** Open **Extensions** and paste a repository address into *Add repository*. The community Keiyoushi repository is:
-   `https://github.com/keiyoushi/extensions/raw/repo/index.pb`
+1. **Add a repository.** Open **Extensions** and paste a repository address into *Add repository*. 
 2. **Install sources.** Switch the list to **All**, search for a site you read, and press **Install**.
 3. **Find something to read.** In **Browse**, pick a source, then use *Popular*, *Latest* or the search bar. **Filters** shows that source's genres, sorting and other options.
 4. **Build your library.** Open a series and press **Add to library**. Download chapters for offline reading with the download button, or use *Download unread* in the ⋮ menu.
