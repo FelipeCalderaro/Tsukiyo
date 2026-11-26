@@ -6,7 +6,7 @@ docker run --rm -v "$REPO:/src" -w /src -e HOME=/tmp/home ubuntu:24.04 bash -c '
   set -e
   apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl build-essential pkg-config file patchelf desktop-file-utils \
-    libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev libarchive-dev librsvg2-common >/dev/null
+    libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev libarchive-dev librsvg2-common librsvg2-bin >/dev/null
   curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null
   . /tmp/home/.cargo/env
   packaging/appimage/build.sh

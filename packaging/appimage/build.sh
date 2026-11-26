@@ -55,6 +55,13 @@ WK_LIB=$(find "$APPDIR/usr/lib" -name 'libwebkitgtk-6.0.so*' -type f | head -1)
 grep -aq "/usr/$LIBDIR_REL" "$WK_LIB" || { echo "helper path not found in $WK_LIB" >&2; exit 1; }
 sed -i -e "s|/usr/$LIBDIR_REL|././/$LIBDIR_REL|g" "$WK_LIB"
 
+rm -f "$APPDIR/AppRun" # linuxdeploy leaves a symlink to the binary here; never write through it
 install -m755 "$REPO/packaging/appimage/AppRun" "$APPDIR/AppRun"
+# Suwayomi creates an (empty) jre/bin/extensions dir on first start; ship it pre-made so it never has to write into
+# the read-only image, and make everything readable for users other than the packager.
+mkdir -p "$APPDIR/runtime/suwayomi/jre/bin/extensions"
+chmod -R a+rX "$APPDIR"
+# Top-level icon → .DirIcon (file-manager thumbnail of the AppImage).
+rsvg-convert -w 256 -h 256 "$REPO/packaging/appimage/manga-desktop.svg" -o "$APPDIR/manga-desktop.png"
 ARCH=x86_64 "$TOOLS/appimagetool" --no-appstream "$APPDIR" "$OUT/MangaDesktop-x86_64.AppImage"
 echo "Built $OUT/MangaDesktop-x86_64.AppImage"

@@ -2330,7 +2330,13 @@ Implemented in `src/` (single crate, about 3.9k lines) and verified against Suwa
   - Reader: continuous vertical reading appends the next chapter, with "[END] No next chapter" at the end of the series. Autoscroll (A; `,`/`.` change speed) has a speed slider. "Auto" reading mode switches to vertical for webtoon strips and remembers it per series. Fit and direction controls hide in vertical mode. Chapter navigation moved to labeled bottom-bar buttons, so Back stands alone.
   - Details: a Tracking panel edits tracker status, score and chapters read, or binds a tracker. There is a per-series reading-mode override, a chapter-order toggle, "Continue ch.N", and Esc for back.
   - Library: sort direction toggle and Ctrl+F.
-- **AppImage.** Recipe in `packaging/appimage/` (§15).
+- **AppImage.** `packaging/appimage/build.sh` produces a 294 MB Type 2 AppImage. Verified on the host (Arch, glibc 2.44):
+  - The backend starts from the bundled JRE inside the image mount, with no system Java.
+  - Data goes to `~/.local/share/manga-desktop`.
+  - A file argument opens the EPUB in the bundled WebKitGTK (the helper-path patch works) with book scripts blocked.
+  - Quitting stops the backend and unmounts the image.
+
+  linuxdeploy-plugin-gtk is replaced by a direct schema install, because it breaks on GTK ≥ 4.20. The Ubuntu 24.04 baseline build (`docker-build.sh`) has not been run.
 
 - **Visual design.** The app follows the Inkwright design system (claude.ai artifact `HwknCFVuLstpR86xUh6UJA`). `src/theme.rs` holds both themes, Night shift (default) and Newsprint, generated from its color tokens. They are exposed as libadwaita CSS variables and `@define-color` names. `resources/style.css` applies the component rules: radius 0, 2px ruled controls, hard-offset shadows, plate-cyan focus, proof red only for errors and destructive actions, mono metadata, and a halftone cover placeholder. Archivo and IBM Plex Mono are bundled and registered with fontconfig at startup, with no network use. Lucide icons are not bundled; Adwaita symbolic icons stand in.
 
@@ -2344,7 +2350,6 @@ Deviations from the original text, all chosen to cut code:
 
 Not done or not verified:
 
-- The AppImage build has not been run yet: it needs network tool downloads plus a binary patch of libwebkitgtk.
 - Clean-distro tests (§20.4).
 - AVIF beyond what GTK decodes, and PDF rendering, which is delegated to Zathura. RAR5 has no sample-file test (no RAR encoder here); it relies on libarchive 3.8 support.
 - Cloudflare challenge solving: no tested source triggered one. WebView-dependent sources work through KCEF.
