@@ -13,10 +13,10 @@
 
 ## Install
 
-Download `Tsukiyo-x86_64.AppImage` (or build it, see below), then install it for your user:
+Build the AppImage and install it for your user (needs the build requirements below):
 
 ```bash
-scripts/install-desktop.sh        # copies it to ~/Applications and adds it to your app launcher
+scripts/install-desktop.sh        # builds it, copies it to ~/Applications and adds it to your app launcher
 ```
 
 It shows up in the launcher as **Tsukiyo**. If [AppImageLauncher](https://github.com/TheAssassin/AppImageLauncher) is installed, the script hands the AppImage to it instead, so you get a single launcher entry. You can also run the AppImage directly: `chmod +x Tsukiyo-x86_64.AppImage && ./Tsukiyo-x86_64.AppImage`.
@@ -41,13 +41,15 @@ The reader remembers its mode, direction and scaling for each series. By default
 
 - **Vertical scroll:** as you reach the end of a chapter, the next one loads below it, so you can keep scrolling. *[END] No next chapter* marks the last one.
 - **Double page:** the cover stays on its own and wide spreads are shown alone, so pages always pair correctly.
-- **Click zones:** click the left or right third of a page to turn it (respecting reading direction), click the middle to show or hide the controls, and double-click for fullscreen.
+- **Click zones:** click the left or right third of a page to turn it (respecting reading direction), click the middle to hide or show the top and bottom bars (also in vertical scroll; the choice is remembered), and double-click for fullscreen. While hidden, move the pointer to the top or bottom edge to bring them back over the page.
 
 | Key | Action |
 |---|---|
 | `→` / `←` | Next / previous page, following the reading direction |
-| `Space` · `Page Down` · `↓` | Scroll down, then turn the page |
-| `Backspace` · `Page Up` · `↑` | Scroll up, then go back |
+| `Space` · `Page Down` | Scroll down a screen, then turn the page |
+| `↓` / `↑` (or `j` / `k`) | Scroll a little; at a page's edge, turn the page |
+| Mouse drag | Scroll through a webtoon chapter; in paged modes pan a zoomed page, or swipe sideways to turn the page |
+| `Backspace` · `Page Up` | Scroll up a screen, then go back |
 | `Home` / `End` | First / last page |
 | `]` or `N` / `[` or `P` | Next / previous chapter |
 | `A` | Autoscroll on/off · `,` / `.` slower / faster |

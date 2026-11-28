@@ -11,6 +11,6 @@ glib-unix = "0.22"
 gtk = { version = "0.11.5", package = "gtk4", features = ["v4_12"] }
 imagesize = "0.15.0"
 serde_json = "1.0.154"
-ureq = { version = "3.5.2", default-features = false, features = ["json"] }  # loopback only: no TLS
+ureq = { version = "3.5.2", default-features = false, features = ["json", "rustls"] }  # backend is loopback; TLS only for AniList recommendations
 webkit6 = "0.6.1"
 zip = { version = "9.8.2", default-features = false, features = ["deflate"] }

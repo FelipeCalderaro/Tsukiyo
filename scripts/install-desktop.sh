@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Install the built AppImage for the current user: ~/Applications + icon + launcher entry (no root needed).
-# Run after packaging/appimage/build.sh. Re-run to update; pass --uninstall to remove.
+# Build the AppImage and install it for the current user: ~/Applications + icon + launcher entry (no root needed).
+# Re-run to update; pass --uninstall to remove.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 APP_ID=io.github.tsukiyo.Tsukiyo
@@ -29,7 +29,7 @@ if [ "${1:-}" = "--uninstall" ]; then
 fi
 
 SRC="$REPO/target/appimage/Tsukiyo-x86_64.AppImage"
-[ -x "$SRC" ] || { echo "Build it first: packaging/appimage/build.sh" >&2; exit 1; }
+"$REPO/packaging/appimage/build.sh"
 remove_old
 if [ -n "$AIL" ]; then
   rm -f "$DESKTOP"

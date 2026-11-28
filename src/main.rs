@@ -1,17 +1,22 @@
 mod backend;
 mod browse;
 mod config;
+mod chapters;
 mod details;
 mod downloads;
 mod ebook;
 mod extensions;
 mod history;
 mod library;
+mod migrate;
 mod oauth;
 mod pages;
 mod reader;
+mod search;
 mod settings;
+mod stats;
 mod theme;
+mod updates;
 
 use adw::prelude::*;
 use backend::{Backend, Client, Result};
@@ -23,6 +28,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 pub const APP_ID: &str = "io.github.tsukiyo.Tsukiyo";
+/// Komikku "More" toggles (global prefs).
+pub const INCOGNITO: &str = "md.incognito";
+pub const DOWNLOADED_ONLY: &str = "md.downloaded_only";
 
 /// Shared handles every screen needs. Cheap to clone.
 #[derive(Clone)]
@@ -57,6 +65,8 @@ impl Ctx {
                 Ok(Err(e)) => e.to_string(),
                 Err(_) => "internal error: worker panicked".to_string(),
             };
+            #[cfg(debug_assertions)]
+            eprintln!("toast error: {msg}");
             ctx.toast(format!("[ERR] {msg}"));
             err(msg);
         });
@@ -140,11 +150,33 @@ pub fn page_progress(last_page_read: &Value, page_count: &Value) -> String {
     }
 }
 
+/// A series field, preferring the user's edit (manga meta `md.edit.<field>`, Komikku "Edit info") over the source's.
+pub fn field_of(m: &Value, field: &str) -> String {
+    let key = format!("md.edit.{field}");
+    arr(&m["meta"]).iter().find(|x| x["key"] == key.as_str()).map(|x| s(&x["value"])).filter(|v| !v.is_empty()).unwrap_or_else(|| s(&m[field]))
+}
+
+pub fn title_of(m: &Value) -> String {
+    field_of(m, "title")
+}
+
 pub fn arr(v: &Value) -> Vec<Value> {
     v.as_array().cloned().unwrap_or_default()
 }
 
 /// A cover card for grids: picture + title (+ optional badge).
+/// Fixed-size thumbnail. A Picture's size request is only a minimum (it grows to the image's natural size when the
+/// row has room), so the picture sits in an overlay over a box of exactly `w`×`h`.
+pub fn thumb(ctx: &Ctx, url: &str, w: i32, h: i32, fit: gtk::ContentFit) -> gtk::Widget {
+    let base = gtk::Box::builder().width_request(w).height_request(h).valign(gtk::Align::Center).build();
+    let pic = gtk::Picture::builder().content_fit(fit).can_shrink(true).build();
+    load_cover(ctx, url, &pic);
+    let o = gtk::Overlay::builder().child(&base).overflow(gtk::Overflow::Hidden).valign(gtk::Align::Center).build();
+    o.add_overlay(&pic);
+    o.set_clip_overlay(&pic, true);
+    o.upcast()
+}
+
 pub fn card(ctx: &Ctx, title: &str, thumb: &str, badge: Option<String>) -> gtk::Box {
     // The picture is an overlay so its (large) natural size never drives the card size; the base box does.
     let base = gtk::Box::builder().width_request(150).height_request(215).build();
@@ -167,8 +199,81 @@ pub fn card(ctx: &Ctx, title: &str, thumb: &str, badge: Option<String>) -> gtk::
     b
 }
 
+/// Right-click / long-press menu on `w`. `build` runs each time it opens, so the menu reflects current state; it
+/// returns the menu, its actions and their prefix. The popover is unparented on close so rebuilt lists don't leak it.
+pub fn context_menu(w: &gtk::Widget, build: impl Fn() -> (gio::Menu, gio::SimpleActionGroup, &'static str) + 'static) {
+    let popup = Rc::new(move |w: &gtk::Widget, x: f64, y: f64| {
+        let (menu, group, prefix) = build();
+        w.insert_action_group(prefix, Some(&group));
+        let pop = gtk::PopoverMenu::from_model(Some(&menu));
+        pop.set_parent(w);
+        pop.set_has_arrow(false);
+        pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        pop.connect_closed(|p| {
+            let p = p.clone();
+            glib::idle_add_local_once(move || p.unparent());
+        });
+        pop.popup();
+    });
+    let right = gtk::GestureClick::builder().button(3).build();
+    let p = popup.clone();
+    right.connect_pressed(move |g, _, x, y| {
+        g.set_state(gtk::EventSequenceState::Claimed);
+        if let Some(w) = g.widget() {
+            p(&w, x, y)
+        }
+    });
+    w.add_controller(right);
+    let long = gtk::GestureLongPress::new();
+    long.connect_pressed(move |g, x, y| {
+        // Claiming stops the plain click (open) from also firing on release.
+        g.set_state(gtk::EventSequenceState::Claimed);
+        if let Some(w) = g.widget() {
+            popup(&w, x, y)
+        }
+    });
+    w.add_controller(long);
+}
+
+thread_local! {
+    static NARROW: adw::Breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(adw::BreakpointConditionLengthType::MaxWidth, 700.0, adw::LengthUnit::Sp));
+}
+
+/// The one "narrow window" breakpoint. A window applies only one breakpoint at a time, so every screen adds its
+/// setters to this shared one instead of creating its own.
+pub fn narrow() -> adw::Breakpoint {
+    NARROW.with(|b| b.clone())
+}
+
+/// `child` in a breakpoint bin that applies `setters` when the bin itself is narrower than `width` px. For pages
+/// rebuilt often (details, reader): the breakpoint dies with the page instead of piling up on the window.
+pub fn narrow_bin(child: &impl IsA<gtk::Widget>, width: f64, setters: impl FnOnce(&adw::Breakpoint)) -> adw::BreakpointBin {
+    let bp = adw::Breakpoint::new(adw::BreakpointCondition::new_length(adw::BreakpointConditionLengthType::MaxWidth, width, adw::LengthUnit::Px));
+    setters(&bp);
+    // A breakpoint bin needs a size request; keep it tiny so it never sets the window's minimum.
+    let bin = adw::BreakpointBin::builder().child(child).width_request(200).height_request(50).build();
+    bin.add_breakpoint(bp);
+    bin
+}
+
+/// Horizontal toolbar that wraps onto more lines instead of forcing a minimum window width (tiling WMs give
+/// windows any shape). Use like a Box: `append`.
+pub fn wrap_bar(spacing: u32) -> gtk::FlowBox {
+    gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).homogeneous(false).column_spacing(spacing).row_spacing(6).min_children_per_line(1).max_children_per_line(30).valign(gtk::Align::Start).build()
+}
+
+/// Icon buttons as one linked cluster, so a wrapping toolbar gives them one cell instead of a wide cell each.
+pub fn icon_group(buttons: &[&gtk::Widget]) -> gtk::Box {
+    let b = gtk::Box::builder().css_classes(["linked"]).halign(gtk::Align::Start).build();
+    for w in buttons {
+        b.append(*w);
+    }
+    b
+}
+
 pub fn flowbox() -> gtk::FlowBox {
-    gtk::FlowBox::builder().homogeneous(true).selection_mode(gtk::SelectionMode::None).activate_on_single_click(true).valign(gtk::Align::Start).row_spacing(12).column_spacing(12).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build()
+    // Up to 40 columns: grids add columns as the window widens instead of spreading a few covers apart.
+    gtk::FlowBox::builder().homogeneous(true).max_children_per_line(40).selection_mode(gtk::SelectionMode::None).activate_on_single_click(true).valign(gtk::Align::Start).row_spacing(12).column_spacing(12).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build()
 }
 
 /// One-time move of data/config/cache from the pre-rename "manga-desktop" dirs.
@@ -226,7 +331,14 @@ fn build(app: &adw::Application, backend: &Rc<RefCell<Option<Backend>>>, ctx_cel
     let toasts = adw::ToastOverlay::new();
     toasts.set_child(Some(&nav));
     let window = adw::ApplicationWindow::builder().application(app).title("Tsukiyo").default_width(1200).default_height(850).content(&toasts).build();
-    let ctx = Ctx { client: Client::new(&config.port), window: window.clone(), nav: nav.clone(), toasts, prefs: Rc::default(), keys: Rc::new(config::Keymap::load()) };
+    // Dev-only: MD_SIZE=WxH for layout checks at specific window shapes.
+    #[cfg(debug_assertions)]
+    if let Some((w, h)) = std::env::var("MD_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))) {
+        window.set_default_size(w, h);
+    }
+    let client = Client::new(&config.port);
+    client.set_auth(config.auth.as_ref().map(|(u, p)| (u.as_str(), p.as_str())));
+    let ctx = Ctx { client, window: window.clone(), nav: nav.clone(), toasts, prefs: Rc::default(), keys: Rc::new(config::Keymap::load()) };
     *ctx_cell.borrow_mut() = Some(ctx.clone());
 
     let starting = adw::StatusPage::builder().title("Starting backend…").description("Loading extensions. The first launch also downloads a WebView runtime (~250 MB).").child(&gtk::Spinner::builder().spinning(true).width_request(48).height_request(48).build()).build();
@@ -251,6 +363,7 @@ fn build(app: &adw::Application, backend: &Rc<RefCell<Option<Backend>>>, ctx_cel
                 *backend.borrow_mut() = Some(b);
                 ctx.prefs.borrow_mut().extend(arr(&metas["metas"]["nodes"]).iter().map(|m| (s(&m["key"]), s(&m["value"]))));
                 theme::set_scheme(&ctx.pref("md.theme", "system"));
+                theme::set_accent(Some(&ctx.pref("md.theme.accent", "")));
                 show_main(&ctx);
                 open_pending(&ctx_cell, &pending);
             }
@@ -274,10 +387,14 @@ fn open_pending(ctx: &Rc<RefCell<Option<Ctx>>>, pending: &Rc<RefCell<Vec<PathBuf
 }
 
 fn show_main(ctx: &Ctx) {
-    let stack = adw::ViewStack::new();
+    // Not homogeneous: one tab's wide toolbar must not set the minimum window width for all of them.
+    let stack = adw::ViewStack::builder().hhomogeneous(false).vhomogeneous(false).build();
     let lib = library::page(ctx);
     stack.add_titled_with_icon(&lib.0, Some("library"), "Library", "view-grid-symbolic");
-    stack.add_titled_with_icon(&browse::page(ctx), Some("browse"), "Browse", "system-search-symbolic");
+    let ups = updates::page(ctx);
+    stack.add_titled_with_icon(&ups.0, Some("updates"), "Updates", "view-refresh-symbolic");
+    let (browse_w, _run_global) = browse::page(ctx);
+    stack.add_titled_with_icon(&browse_w, Some("browse"), "Browse", "system-search-symbolic");
     let dl = downloads::page(ctx);
     stack.add_titled_with_icon(&dl.0, Some("downloads"), "Downloads", "folder-download-symbolic");
     let hist = history::page(ctx);
@@ -287,7 +404,7 @@ fn show_main(ctx: &Ctx) {
 
     // Refresh data-driven tabs when they become visible or when the user comes back from a pushed page.
     let refresh: Rc<dyn Fn()> = {
-        let (stack, nav, lib, dl, hist) = (stack.clone(), ctx.nav.clone(), lib.1, dl.1, hist.1);
+        let (stack, nav, lib, dl, hist, ups) = (stack.clone(), ctx.nav.clone(), lib.1, dl.1, hist.1, ups.1);
         Rc::new(move || {
             let on_main = nav.visible_page().and_then(|p| p.tag()).as_deref() == Some("main");
             let name = stack.visible_child_name();
@@ -295,6 +412,7 @@ fn show_main(ctx: &Ctx) {
             match name.as_deref() {
                 Some("library") if on_main => lib(),
                 Some("history") if on_main => hist(),
+                Some("updates") if on_main => ups(),
                 _ => {}
             }
         })
@@ -305,27 +423,137 @@ fn show_main(ctx: &Ctx) {
     ctx.nav.connect_visible_page_notify(move |_| r());
 
     let header = adw::HeaderBar::builder().title_widget(&adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).build()).build();
+    // Komikku "More": downloaded-only and incognito modes, statistics.
+    let menu = gio::Menu::new();
+    menu.append(Some("Downloaded only"), Some("app-more.downloaded-only"));
+    menu.append(Some("Incognito mode"), Some("app-more.incognito"));
+    menu.append(Some("Statistics"), Some("app-more.stats"));
+    let more = gtk::MenuButton::builder().icon_name("open-menu-symbolic").tooltip_text("More").menu_model(&menu).build();
+    header.pack_end(&more);
+    let group = gio::SimpleActionGroup::new();
+    let incognito_icon = gtk::Image::from_icon_name("view-conceal-symbolic");
+    incognito_icon.set_tooltip_text(Some("Incognito: reading progress and history are not saved"));
+    incognito_icon.set_visible(ctx.pref(INCOGNITO, "false") == "true");
+    header.pack_end(&incognito_icon);
+    for (name, key) in [("downloaded-only", DOWNLOADED_ONLY), ("incognito", INCOGNITO)] {
+        let a = gio::SimpleAction::new_stateful(name, None, &(ctx.pref(key, "false") == "true").to_variant());
+        let (c, r, icon) = (ctx.clone(), refresh.clone(), incognito_icon.clone());
+        a.connect_activate(move |a, _| {
+            let on = !a.state().and_then(|v| v.get::<bool>()).unwrap_or(false);
+            a.set_state(&on.to_variant());
+            c.set_pref(key, if on { "true" } else { "false" });
+            if key == INCOGNITO {
+                icon.set_visible(on);
+            }
+            c.toast(match (key, on) {
+                (INCOGNITO, true) => "Incognito on: progress and history won't be saved",
+                (INCOGNITO, false) => "Incognito off",
+                (_, true) => "Downloaded only: showing downloaded entries and chapters",
+                _ => "Showing all entries",
+            });
+            r();
+        });
+        group.add_action(&a);
+    }
+    let a = gio::SimpleAction::new("stats", None);
+    let c = ctx.clone();
+    a.connect_activate(move |_, _| stats::open(&c));
+    group.add_action(&a);
+    header.insert_action_group("app-more", Some(&group));
     let bar = adw::ViewSwitcherBar::builder().stack(&stack).build();
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&header);
     tv.add_bottom_bar(&bar);
     tv.set_content(Some(&stack));
     // Narrow windows: move the view switcher to the bottom bar.
-    let bp = adw::Breakpoint::new(adw::BreakpointCondition::new_length(adw::BreakpointConditionLengthType::MaxWidth, 700.0, adw::LengthUnit::Sp));
+    let bp = narrow();
     bp.add_setter(&header, "show-title", Some(&false.to_value()));
     bp.add_setter(&bar, "reveal", Some(&true.to_value()));
     ctx.window.add_breakpoint(bp);
     ctx.nav.replace(&[adw::NavigationPage::builder().tag("main").title("Tsukiyo").child(&tv).build()]);
     refresh();
+    watch_library_updates(ctx);
     #[cfg(debug_assertions)]
-    debug_hooks(ctx, &stack);
+    debug_hooks(ctx, &stack, &*_run_global);
+}
+
+/// Desktop notification when a library update (manual or the backend's schedule) finishes with new chapters.
+/// ponytail: polls every 20 s; switch to the libraryUpdateStatusChanged subscription if latency matters.
+fn watch_library_updates(ctx: &Ctx) {
+    let started: Rc<std::cell::Cell<Option<i64>>> = Rc::default();
+    let busy = Rc::new(std::cell::Cell::new(false));
+    let ctx = ctx.clone();
+    glib::timeout_add_seconds_local(20, move || {
+        if busy.replace(true) {
+            return glib::ControlFlow::Continue;
+        }
+        let (started, busy, c2, client) = (started.clone(), busy.clone(), ctx.clone(), ctx.client.clone());
+        let since = started.get();
+        // Silent: a missed poll just waits for the next one (no error toasts every 20 s).
+        glib::spawn_future_local(async move {
+            let r = gio::spawn_blocking(move || -> Result<(bool, (usize, usize), Option<Vec<u8>>)> {
+                let c = client;
+                let running = c.gql("{libraryUpdateStatus{jobsInfo{isRunning}}}", json!({}))?["libraryUpdateStatus"]["jobsInfo"]["isRunning"] == true;
+                let mut new = (0, 0);
+                let mut cover = None;
+                if let (false, Some(t)) = (running, since) {
+                    let ids: Vec<i64> = arr(&c.gql("{mangas(condition:{inLibrary:true}){nodes{id}}}", json!({}))?["mangas"]["nodes"]).iter().filter_map(|m| m["id"].as_i64()).collect();
+                    let ch = arr(&c.gql("query($t:LongString!,$m:[Int!]!){chapters(filter:{fetchedAt:{greaterThan:$t},mangaId:{in:$m}}){nodes{mangaId manga{thumbnailUrl}}}}", json!({"t": t.to_string(), "m": ids}))?["chapters"]["nodes"]);
+                    new = (ch.len(), ch.iter().map(|x| x["mangaId"].as_i64()).collect::<std::collections::HashSet<_>>().len());
+                    // Komikku: the notification shows a cover.
+                    cover = ch.first().and_then(|x| c.bytes(&s(&x["manga"]["thumbnailUrl"])).ok());
+                }
+                Ok((running, new, cover))
+            })
+            .await;
+            busy.set(false);
+            let Ok(Ok((running, (chapters, series), cover))) = r else { return };
+            match (running, since) {
+                (true, None) => started.set(Some(glib::real_time() / 1_000_000 - 5)),
+                (false, Some(_)) => {
+                    started.set(None);
+                    if chapters > 0 {
+                        let n = gio::Notification::new("Library updated");
+                        n.set_body(Some(&format!("{chapters} new chapter(s) in {series} series")));
+                        if let Some(b) = cover {
+                            n.set_icon(&gio::BytesIcon::new(&glib::Bytes::from_owned(b)));
+                        }
+                        if let Some(app) = c2.window.application() {
+                            app.send_notification(Some("library-update"), &n);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        });
+        glib::ControlFlow::Continue
+    });
 }
 
 /// Dev-only automation for headless checks: MD_TAB=browse, MD_MANGA=<id>, MD_READ=<manga>:<chapter>, MD_FILE=<path>,
-/// MD_ACTIONS=next,next,cycle… (reader actions, 1/s), MD_SHOTS=<dir> (window PNG every 3 s).
+/// MD_ACTIONS=next,next,cycle… (reader actions, 1/s), MD_SHOTS=<dir> (window PNG every 3 s), MD_CHAPTER_DIALOG=1 (with MD_MANGA), MD_GLOBAL=<query> (global search).
 #[cfg(debug_assertions)]
-fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack) {
+fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack, run_global: &dyn Fn(&str)) {
     let var = |k| std::env::var(k).ok();
+    if let Some(q) = var("MD_GLOBAL") {
+        run_global(&q);
+    }
+    // MD_DIALOG=stats | edit:<manga> | cover:<manga> | recs:<manga>
+    if let Some(d) = var("MD_DIALOG") {
+        let (kind, id) = d.split_once(':').unwrap_or((&d, "0"));
+        let (c, kind, id) = (ctx.clone(), kind.to_string(), id.parse::<i64>().unwrap_or(0));
+        if kind == "stats" {
+            stats::open(ctx);
+        } else if kind == "upcoming" {
+            updates::debug_upcoming(ctx);
+        } else {
+            ctx.run(move |cl| Ok(cl.gql(details::Q, json!({"i": id}))?["manga"].take()), move |m| match kind.as_str() {
+                "edit" => details::edit_dialog(&c, &m, Rc::new(|_| ())),
+                "recs" => details::recommendations(&c, &m),
+                _ => details::cover_dialog(&c, &s(&m["thumbnailUrl"])),
+            });
+        }
+    }
     if let Some(t) = var("MD_TAB") {
         stack.set_visible_child_name(&t);
     }
@@ -346,6 +574,42 @@ fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack) {
                 glib::ControlFlow::Continue
             }
             None => glib::ControlFlow::Break,
+        });
+    }
+    // MD_MEASURE=1: print the deepest widgets whose minimum width exceeds the window (responsiveness checks).
+    if var("MD_MEASURE").is_some() {
+        let w = ctx.window.clone();
+        glib::timeout_add_seconds_local_once(4, move || {
+            // Compare with the requested width: a too-wide window is allocated at its minimum, not the requested size.
+            let limit = std::env::var("MD_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(a, _)| a.parse().ok())).unwrap_or(w.width());
+            fn walk(x: &gtk::Widget, limit: i32, depth: usize) {
+                let (min, _, _, _) = x.measure(gtk::Orientation::Horizontal, -1);
+                if min <= limit || !x.is_visible() {
+                    return;
+                }
+                let mut c = x.first_child();
+                let mut any = false;
+                while let Some(ch) = c {
+                    if ch.is_visible() && ch.measure(gtk::Orientation::Horizontal, -1).0 > limit {
+                        any = true;
+                    }
+                    walk(&ch, limit, depth + 1);
+                    c = ch.next_sibling();
+                }
+                if !any {
+                    eprintln!("WIDE {min}px depth {depth}: {} {:?} {:?}", x.type_().name(), x.css_classes(), x.widget_name());
+                    let mut p = x.parent();
+                    let mut chain = vec![];
+                    while let Some(pp) = p {
+                        chain.push(format!("{}{:?}", pp.type_().name(), pp.css_classes()));
+                        p = pp.parent();
+                    }
+                    eprintln!("  in: {}", chain.into_iter().take(6).collect::<Vec<_>>().join(" < "));
+                }
+            }
+            if let Some(c) = w.content() {
+                walk(&c, limit, 0);
+            }
         });
     }
     if let Some(dir) = var("MD_SHOTS") {

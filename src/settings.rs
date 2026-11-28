@@ -27,6 +27,13 @@ fn spin(ctx: &Ctx, title: &str, sub: &str, key: &str, default: usize, min: f64, 
     r
 }
 
+fn switch(ctx: &Ctx, title: &str, sub: &str, key: &str, default: bool) -> adw::SwitchRow {
+    let r = adw::SwitchRow::builder().title(title).subtitle(sub).active(ctx.pref(key, if default { "true" } else { "false" }) == "true").build();
+    let (c, k) = (ctx.clone(), key.to_string());
+    r.connect_active_notify(move |r| c.set_pref(&k, if r.is_active() { "true" } else { "false" }));
+    r
+}
+
 fn button_row(title: &str, sub: &str, label: &str) -> (adw::ActionRow, gtk::Button) {
     let r = row(title, sub);
     let b = gtk::Button::builder().label(label).valign(gtk::Align::Center).build();
@@ -72,24 +79,59 @@ fn diagnostics_zip() -> crate::backend::Result<Vec<u8>> {
 }
 
 pub fn page(ctx: &Ctx) -> gtk::Widget {
-    let page = adw::PreferencesPage::new();
+    let page = Sections::new();
 
     // ---- Appearance
     let g = adw::PreferencesGroup::builder().title("Appearance").build();
     let th = combo(ctx, "Theme", "md.theme", &[("system", "Follow system (Night shift by default)"), ("dark", "Night shift"), ("light", "Newsprint")], "system");
     th.connect_selected_notify(|r| crate::theme::set_scheme(["system", "dark", "light"][r.selected() as usize]));
     g.add(&th);
+    // Komikku custom theme: pick the accent colour.
+    let ar = row("Accent colour", "Buttons, focus and highlights");
+    let pick = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::builder().with_alpha(false).build()));
+    pick.set_valign(gtk::Align::Center);
+    if let Ok(c) = gtk::gdk::RGBA::parse(ctx.pref("md.theme.accent", "#36c6f4")) {
+        pick.set_rgba(&c);
+    }
+    let c = ctx.clone();
+    pick.connect_rgba_notify(move |b| {
+        let v = b.rgba();
+        let hex = format!("#{:02x}{:02x}{:02x}", (v.red() * 255.0).round() as u8, (v.green() * 255.0).round() as u8, (v.blue() * 255.0).round() as u8);
+        c.set_pref("md.theme.accent", &hex);
+        crate::theme::set_accent(Some(&hex));
+    });
+    let reset = gtk::Button::builder().icon_name("edit-undo-symbolic").tooltip_text("Back to the default (plate cyan)").valign(gtk::Align::Center).build();
+    reset.add_css_class("flat");
+    let (c, p2) = (ctx.clone(), pick.clone());
+    reset.connect_clicked(move |_| {
+        c.set_pref("md.theme.accent", "");
+        crate::theme::set_accent(None);
+        if let Ok(d) = gtk::gdk::RGBA::parse("#36c6f4") {
+            p2.set_rgba(&d);
+        }
+        c.set_pref("md.theme.accent", "");
+        crate::theme::set_accent(None);
+    });
+    ar.add_suffix(&pick);
+    ar.add_suffix(&reset);
+    g.add(&ar);
     page.add(&g);
 
     // ---- Reader
     let g = adw::PreferencesGroup::builder().title("Reader").description("Defaults for every series. A series can override its mode on its page (Mode: …) or in the reader, which remembers mode, direction and fit per series.").build();
     g.add(&combo(ctx, "Default reading mode (all media)", "md.reader.mode", &[("auto", "Auto: vertical for webtoon strips"), ("single", "Single page"), ("double", "Double page"), ("vertical", "Vertical scroll")], "auto"));
     g.add(&combo(ctx, "Direction", "md.reader.dir", &[("rtl", "Right to left (manga)"), ("ltr", "Left to right")], "rtl"));
-    g.add(&combo(ctx, "Scaling", "md.reader.fit", &[("page", "Fit page"), ("width", "Fit width"), ("height", "Fit height"), ("original", "Original size")], "page"));
+    g.add(&combo(ctx, "Scaling", "md.reader.fit", &[("width", "Fit width"), ("page", "Fit page"), ("height", "Fit height"), ("original", "Original size")], "width"));
+    g.add(&switch(ctx, "Skip chapters marked read", "Next/previous chapter jumps over read chapters", crate::chapters::SKIP_READ, false));
+    g.add(&switch(ctx, "Skip filtered chapters", "Next/previous chapter follows the series' chapter filters (e.g. scanlators)", crate::chapters::SKIP_FILTERED, true));
+    g.add(&switch(ctx, "Skip duplicate chapters", "One chapter per number, preferring the scanlator you're reading", crate::chapters::SKIP_DUPES, false));
+    g.add(&combo(ctx, "Tap zones", crate::reader::TAP_ZONES, &[("sides", "Left / right thirds"), ("lshape", "L-shape"), ("kindle", "Kindle-ish"), ("edge", "Edges"), ("disabled", "Disabled (tap = menu)")], "sides"));
+    g.add(&switch(ctx, "Invert tap zones", "", crate::reader::TAP_INVERT, false));
+    g.add(&switch(ctx, "Animate page transitions", "", crate::reader::ANIMATE, true));
     g.add(&spin(ctx, "Preload next pages", "", "md.reader.preload_next", 3, 0.0, 20.0));
     g.add(&spin(ctx, "Preload previous pages", "", "md.reader.preload_prev", 1, 0.0, 10.0));
     g.add(&spin(ctx, "Decoded page cache", "Pages kept in memory (memory budget)", "md.reader.cache_pages", 12, 3.0, 100.0));
-    g.add(&spin(ctx, "Webtoon width (px)", "Max width in vertical mode; +/− adjust it while reading", "md.reader.webtoon_width", 900, 200.0, 8000.0));
+    g.add(&spin(ctx, "Webtoon width cap (px)", "0 = fit the window width; +/− adjust it while reading, 0 resets", "md.reader.webtoon_width", 0, 0.0, 8000.0));
     let keys = crate::config::ACTIONS.iter().map(|(a, k)| format!("{a} = {k}")).collect::<Vec<_>>().join("\n");
     let (r, b) = button_row("Keyboard shortcuts", "Edit ~/.config/tsukiyo/shortcuts.toml (one `action = Key Key` per line), then restart", "Show defaults");
     let c = ctx.clone();
@@ -106,30 +148,80 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
 
     // ---- Library
     let g = adw::PreferencesGroup::builder().title("Library").build();
-    g.add(&spin(ctx, "Grid columns (max)", "Applies after restart", "md.library.columns", 10, 1.0, 30.0));
+    g.add(&spin(ctx, "Grid columns (max)", "0 = as many as fit the window; applies after restart", "md.library.columns", 0, 0.0, 40.0));
+    g.add(&switch(ctx, "Cover-only grid", "Hide titles under covers", "md.library.cover_only", false));
+    g.add(&switch(ctx, "Unread badge", "", "md.library.badge_unread", true));
+    g.add(&switch(ctx, "Downloaded badge", "", "md.library.badge_downloads", false));
+    g.add(&switch(ctx, "Language badge", "", "md.library.badge_lang", false));
+    g.add(&switch(ctx, "Continue reading button", "Play button on covers that opens the next unread chapter", "md.library.continue", true));
+    g.add(&combo(ctx, "Continue button position", "md.library.continue_side", &[("left", "Bottom left"), ("right", "Bottom right")], "left"));
     page.add(&g);
 
     // ---- Categories
     let cats = adw::PreferencesGroup::builder().title("Categories").build();
     let add = adw::EntryRow::builder().title("New category").show_apply_button(true).build();
+    let cats_ref: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
     let load_cats: Rc<dyn Fn()> = {
-        let (ctx, cats, add) = (ctx.clone(), cats.clone(), add.clone());
+        let (ctx, cats, add, self_ref) = (ctx.clone(), cats.clone(), add.clone(), cats_ref.clone());
         Rc::new(move || {
             let (cats, add, ctx2) = (cats.clone(), add.clone(), ctx.clone());
-            ctx.run(|c| c.gql("{categories{nodes{id name}}}", json!({})), move |v| {
+            let reload = self_ref.borrow().clone();
+            ctx.run(|c| c.gql("{categories{nodes{id name order includeInUpdate includeInDownload default}}}", json!({})), move |v| {
                 // Remove previous rows (group keeps its own children list).
                 let rows: Vec<gtk::Widget> = cats_rows(&cats);
                 for r in rows {
                     cats.remove(&r);
                 }
-                for cat in arr(&v["categories"]["nodes"]).into_iter().filter(|c| c["id"].as_i64() != Some(0)) {
+                let reload = reload.clone().unwrap();
+                let list: Vec<Value> = arr(&v["categories"]["nodes"]).into_iter().filter(|c| c["id"].as_i64() != Some(0)).collect();
+                let n = list.len() as i64;
+                for cat in list {
                     let id = cat["id"].as_i64().unwrap_or(0);
+                    let order = cat["order"].as_i64().unwrap_or(1);
                     let r = adw::EntryRow::builder().title("Name").text(s(&cat["name"])).show_apply_button(true).build();
                     let c = ctx2.clone();
                     r.connect_apply(move |e| {
                         let name = e.text().to_string();
                         c.run(move |cl| cl.gql("mutation($i:Int!,$n:String!){updateCategory(input:{id:$i,patch:{name:$n}}){clientMutationId}}", json!({"i": id, "n": name})), |_| ());
                     });
+                    for (icon, tip, pos) in [("go-up-symbolic", "Move up", order - 1), ("go-down-symbolic", "Move down", order + 1)] {
+                        let b = gtk::Button::builder().icon_name(icon).valign(gtk::Align::Center).tooltip_text(tip).sensitive(pos >= 1 && pos <= n).build();
+                        b.add_css_class("flat");
+                        let (c, rl) = (ctx2.clone(), reload.clone());
+                        b.connect_clicked(move |_| {
+                            let rl = rl.clone();
+                            c.run(move |cl| cl.gql("mutation($i:Int!,$p:Int!){updateCategoryOrder(input:{id:$i,position:$p}){clientMutationId}}", json!({"i": id, "p": pos})), move |_| rl());
+                        });
+                        r.add_suffix(&b);
+                    }
+                    // Komikku per-category options: include in updates / auto-downloads, default for new entries.
+                    let opts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+                    for (label, field, on) in [
+                        ("Include in library updates", "includeInUpdate", cat["includeInUpdate"] != "EXCLUDE"),
+                        ("Include in auto-downloads", "includeInDownload", cat["includeInDownload"] != "EXCLUDE"),
+                        ("Default category for new entries", "default", cat["default"] == true),
+                        ("Hide from library", "hidden", serde_json::from_str::<Vec<i64>>(&ctx2.pref(crate::library::HIDDEN_CATS, "[]")).unwrap_or_default().contains(&id)),
+                    ] {
+                        let cb = gtk::CheckButton::builder().label(label).active(on).build();
+                        let c = ctx2.clone();
+                        cb.connect_toggled(move |cb| {
+                            if field == "hidden" {
+                                // Client-side (Komikku hidden categories): kept in app prefs.
+                                let mut ids: Vec<i64> = serde_json::from_str(&c.pref(crate::library::HIDDEN_CATS, "[]")).unwrap_or_default();
+                                ids.retain(|x| *x != id);
+                                if cb.is_active() {
+                                    ids.push(id);
+                                }
+                                return c.set_pref(crate::library::HIDDEN_CATS, &serde_json::to_string(&ids).unwrap_or_default());
+                            }
+                            let v = if field == "default" { json!(cb.is_active()) } else { json!(if cb.is_active() { "INCLUDE" } else { "EXCLUDE" }) };
+                            c.run(move |cl| cl.gql("mutation($i:Int!,$p:UpdateCategoryPatchInput!){updateCategory(input:{id:$i,patch:$p}){clientMutationId}}", json!({"i": id, "p": {field: v}})), |_| ());
+                        });
+                        opts.append(&cb);
+                    }
+                    let mb = gtk::MenuButton::builder().icon_name("emblem-system-symbolic").valign(gtk::Align::Center).tooltip_text("Category options").popover(&gtk::Popover::builder().child(&opts).build()).build();
+                    mb.add_css_class("flat");
+                    r.add_suffix(&mb);
                     let del = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).tooltip_text("Delete category").build();
                     del.add_css_class("flat");
                     let (c, rr) = (ctx2.clone(), r.clone());
@@ -146,6 +238,7 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
             });
         })
     };
+    *cats_ref.borrow_mut() = Some(load_cats.clone());
     cats.add(&add);
     let (c, lc) = (ctx.clone(), load_cats.clone());
     add.connect_apply(move |e| {
@@ -194,56 +287,8 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
     page.add(&trackers);
 
     // ---- Backend (Suwayomi settings, applied live)
-    let backend = adw::PreferencesGroup::builder().title("Backend").build();
-    let about = row("Suwayomi Server", "");
-    backend.add(&about);
-    let dl_path = adw::EntryRow::builder().title("Downloads folder (empty = default)").show_apply_button(true).build();
-    let flare = adw::SwitchRow::builder().title("FlareSolverr").subtitle("Use a FlareSolverr instance for Cloudflare-protected sources").build();
-    let flare_url = adw::EntryRow::builder().title("FlareSolverr URL").show_apply_button(true).build();
-    let interval = adw::SpinRow::with_range(0.0, 168.0, 1.0);
-    interval.set_title("Library update interval (hours, 0 = off)");
-    let auto_dl = adw::SwitchRow::builder().title("Auto-download new chapters").build();
-    let parallel = adw::SpinRow::with_range(1.0, 20.0, 1.0);
-    parallel.set_title("Sources in parallel");
-    for w in [dl_path.upcast_ref::<gtk::Widget>(), flare.upcast_ref(), flare_url.upcast_ref(), interval.upcast_ref(), auto_dl.upcast_ref(), parallel.upcast_ref()] {
-        backend.add(w);
-    }
-    backend.add(&row("Port, remote access, JVM heap", "~/.config/tsukiyo/config.toml: port = 4567, remote_access = false, jvm_max_heap = \"1g\" (restart to apply)"));
-    let set = {
-        let ctx = ctx.clone();
-        move |patch: Value| ctx.run(move |c| c.gql("mutation($s:PartialSettingsTypeInput!){setSettings(input:{settings:$s}){clientMutationId}}", json!({"s": patch})), |_| ())
-    };
-    let st = set.clone();
-    dl_path.connect_apply(move |e| st(json!({"downloadsPath": e.text().to_string()})));
-    let st = set.clone();
-    flare_url.connect_apply(move |e| st(json!({"flareSolverrUrl": e.text().to_string()})));
-    let load_backend = {
-        let (ctx, about, dl_path, flare, flare_url, interval, auto_dl, parallel, set) = (ctx.clone(), about.clone(), dl_path.clone(), flare.clone(), flare_url.clone(), interval.clone(), auto_dl.clone(), parallel.clone(), set.clone());
-        move || {
-            let (about, dl_path, flare, flare_url, interval, auto_dl, parallel, set) = (about.clone(), dl_path.clone(), flare.clone(), flare_url.clone(), interval.clone(), auto_dl.clone(), parallel.clone(), set.clone());
-            ctx.run(|c| c.gql("{aboutServer{version buildType} settings{downloadsPath flareSolverrEnabled flareSolverrUrl globalUpdateInterval autoDownloadNewChapters maxSourcesInParallel}}", json!({})), move |v| {
-                about.set_subtitle(&format!("{} ({}) · data in {}", s(&v["aboutServer"]["version"]), s(&v["aboutServer"]["buildType"]), data_dir().join("backend").display()));
-                let st = &v["settings"];
-                dl_path.set_text(&s(&st["downloadsPath"]));
-                flare.set_active(st["flareSolverrEnabled"] == true);
-                flare_url.set_text(&s(&st["flareSolverrUrl"]));
-                interval.set_value(st["globalUpdateInterval"].as_f64().unwrap_or(12.0));
-                auto_dl.set_active(st["autoDownloadNewChapters"] == true);
-                parallel.set_value(st["maxSourcesInParallel"].as_f64().unwrap_or(6.0));
-                // Connect after the initial values so loading doesn't write back.
-                let s2 = set.clone();
-                flare.connect_active_notify(move |w| s2(json!({"flareSolverrEnabled": w.is_active()})));
-                let s2 = set.clone();
-                auto_dl.connect_active_notify(move |w| s2(json!({"autoDownloadNewChapters": w.is_active()})));
-                let s2 = set.clone();
-                // Backend minimum is 6 h unless disabled.
-                interval.connect_value_notify(move |w| s2(json!({"globalUpdateInterval": if w.value() == 0.0 { 0.0 } else { w.value().max(6.0) }})));
-                let s2 = set.clone();
-                parallel.connect_value_notify(move |w| s2(json!({"maxSourcesInParallel": w.value() as i64})));
-            });
-        }
-    };
-    page.add(&backend);
+    let (groups, load_backend) = server_settings(ctx, &page);
+    extra_server_rows(ctx, &groups);
 
     // ---- Backup & restore
     let g = adw::PreferencesGroup::builder().title("Backup &amp; restore").description("Library, categories, chapters, history, trackers and app settings (Suwayomi backup format)").build();
@@ -264,28 +309,34 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
         let c2 = c.clone();
         gtk::FileDialog::builder().title("Restore backup").build().open(Some(&c.window), gio::Cancellable::NONE, move |r| {
             let Some(p) = r.ok().and_then(|f| f.path()) else { return };
-            let c3 = c2.clone();
-            c2.run(move |cl| {
-                let bytes = std::fs::read(&p)?;
-                let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                let v = cl.upload("mutation($b:Upload!){restoreBackup(input:{backup:$b}){id}}", "b", &name, bytes)?;
-                let id = s(&v["restoreBackup"]["id"]);
-                for _ in 0..600 {
-                    let st = cl.gql("query($i:String!){restoreStatus(id:$i){state mangaProgress totalManga}}", json!({"i": id}))?;
-                    match s(&st["restoreStatus"]["state"]).as_str() {
-                        // restoreStatus resets totalManga to 0 once finished, so report the library size instead.
-                        "SUCCESS" => {
-                            let n = cl.gql("{mangas(condition:{inLibrary:true}){totalCount}}", json!({}))?;
-                            let missing = cl.gql("{mangas(condition:{inLibrary:true}){nodes{source{id}}}}", json!({}))?;
-                            let no_src = arr(&missing["mangas"]["nodes"]).iter().filter(|m| m["source"].is_null()).count();
-                            return Ok(format!("Restore finished: {} manga in library{}", n["mangas"]["totalCount"], if no_src > 0 { format!(", {no_src} need an extension installed (Extensions tab)") } else { String::new() }));
-                        }
-                        "FAILURE" => return Err("Restore failed (see backend logs)".into()),
-                        _ => std::thread::sleep(std::time::Duration::from_secs(1)),
+            let (c3, p2) = (c2.clone(), p.clone());
+            // Komikku shows missing sources/trackers before restoring.
+            c2.run(
+                move |cl| {
+                    let name = p2.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    cl.upload("query($b:Upload!){validateBackup(input:{backup:$b}){missingSources{id name} missingTrackers{name}}}", "b", &name, std::fs::read(&p2)?)
+                },
+                move |v| {
+                    let names = |k: &str| arr(&v["validateBackup"][k]).iter().map(|x| if s(&x["name"]).is_empty() { format!("source {}", s(&x["id"])) } else { s(&x["name"]) }).collect::<Vec<_>>();
+                    let (srcs, trk) = (names("missingSources"), names("missingTrackers"));
+                    if srcs.is_empty() && trk.is_empty() {
+                        return restore(&c3, p);
                     }
-                }
-                Err("Restore still running after 10 min".into())
-            }, move |msg| c3.toast(msg));
+                    let mut body = String::new();
+                    if !srcs.is_empty() {
+                        body += &format!("Install these sources from Extensions to update their entries:\n{}\n\n", srcs.join(", "));
+                    }
+                    if !trk.is_empty() {
+                        body += &format!("Log in to these trackers to keep tracking:\n{}", trk.join(", "));
+                    }
+                    let d = adw::AlertDialog::new(Some("Restore backup?"), Some(body.trim()));
+                    d.add_responses(&[("cancel", "Cancel"), ("restore", "Restore anyway")]);
+                    d.set_response_appearance("restore", adw::ResponseAppearance::Suggested);
+                    let (c4, w) = (c3.clone(), c3.window.clone());
+                    d.connect_response(Some("restore"), move |_, _| restore(&c4, p.clone()));
+                    d.present(Some(&w));
+                },
+            );
         });
     });
     g.add(&r);
@@ -315,17 +366,480 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
     page.add(&g);
 
     let loaded = std::cell::Cell::new(false);
-    page.connect_map(move |_| {
+    page.stack.connect_map(move |_| {
         if !loaded.replace(true) {
             load_cats();
             lt();
             load_backend();
         }
     });
-    page.upcast()
+    page.root()
 }
 
-use std::cell::RefCell;
+fn restore(ctx: &Ctx, p: std::path::PathBuf) {
+    let c = ctx.clone();
+    ctx.run(move |cl| {
+                let bytes = std::fs::read(&p)?;
+                let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let v = cl.upload("mutation($b:Upload!){restoreBackup(input:{backup:$b}){id}}", "b", &name, bytes)?;
+                let id = s(&v["restoreBackup"]["id"]);
+                for _ in 0..600 {
+                    let st = cl.gql("query($i:String!){restoreStatus(id:$i){state mangaProgress totalManga}}", json!({"i": id}))?;
+                    match s(&st["restoreStatus"]["state"]).as_str() {
+                        // restoreStatus resets totalManga to 0 once finished, so report the library size instead.
+                        "SUCCESS" => {
+                            let n = cl.gql("{mangas(condition:{inLibrary:true}){totalCount}}", json!({}))?;
+                            let missing = cl.gql("{mangas(condition:{inLibrary:true}){nodes{source{id}}}}", json!({}))?;
+                            let no_src = arr(&missing["mangas"]["nodes"]).iter().filter(|m| m["source"].is_null()).count();
+                            return Ok(format!("Restore finished: {} manga in library{}", n["mangas"]["totalCount"], if no_src > 0 { format!(", {no_src} need an extension installed (Extensions tab)") } else { String::new() }));
+                        }
+                        "FAILURE" => return Err("Restore failed (see backend logs)".into()),
+                        _ => std::thread::sleep(std::time::Duration::from_secs(1)),
+                    }
+                }
+                Err("Restore still running after 10 min".into())
+    }, move |msg| c.toast(msg));
+}
+
+use std::cell::{Cell, RefCell};
+
+/// Settings split into sections instead of one long scroll; each group lands in a section by its title.
+struct Sections {
+    stack: adw::ViewStack,
+    pages: Vec<(&'static str, adw::PreferencesPage)>,
+}
+
+const SECTIONS: &[(&str, &str, &[&str])] = &[
+    ("General", "emblem-system-symbolic", &["Appearance"]),
+    ("Library", "view-grid-symbolic", &["Library", "Categories", "Library updates", "Downloads"]),
+    ("Reader", "view-paged-symbolic", &["Reader"]),
+    ("Tracking & sync", "emblem-synchronizing-symbolic", &["Trackers", "Sync (SyncYomi)", "KOReader sync"]),
+    ("Data", "drive-harddisk-symbolic", &["Backup &amp; restore", "Automatic backups", "Storage &amp; diagnostics"]),
+    ("Server", "network-server-symbolic", &["Network", "OPDS feed", "Advanced"]),
+];
+
+impl Sections {
+    fn new() -> Self {
+        let stack = adw::ViewStack::builder().vhomogeneous(false).hhomogeneous(false).build();
+        let pages = SECTIONS
+            .iter()
+            .map(|(name, icon, _)| {
+                let p = adw::PreferencesPage::new();
+                stack.add_titled_with_icon(&p, Some(name), name, icon);
+                (*name, p)
+            })
+            .collect();
+        Sections { stack, pages }
+    }
+
+    fn add(&self, g: &adw::PreferencesGroup) {
+        let title = g.title();
+        let section = SECTIONS.iter().position(|s| s.2.contains(&title.as_str())).unwrap_or(0);
+        self.pages[section].1.add(g);
+    }
+
+    fn root(&self) -> gtk::Widget {
+        let switcher = adw::ViewSwitcher::builder().stack(&self.stack).policy(adw::ViewSwitcherPolicy::Wide).halign(gtk::Align::Center).margin_top(6).build();
+        // Narrow windows: icons over labels instead of truncated side-by-side labels.
+        crate::narrow().add_setter(&switcher, "policy", Some(&adw::ViewSwitcherPolicy::Narrow.to_value()));
+        let b = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        b.append(&gtk::ScrolledWindow::builder().child(&switcher).vscrollbar_policy(gtk::PolicyType::Never).build());
+        b.append(&self.stack);
+        self.stack.set_vexpand(true);
+        b.upcast()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum K {
+    Bool,
+    Int(f64, f64),
+    Float(f64, f64),
+    /// ISO-8601 duration edited as minutes.
+    Minutes,
+    Text,
+    Secret,
+    Pick(&'static [(&'static str, &'static str)]),
+}
+
+const STRATEGY: &[(&str, &str)] = &[("PROMPT", "Ask"), ("KEEP_REMOTE", "Use remote progress"), ("KEEP_LOCAL", "Keep local progress"), ("DISABLED", "Don't sync")];
+
+/// Suwayomi server settings shown in Settings, by group (Komikku: Library, Downloads, Backup, Advanced, Sync).
+const SERVER: &[(&str, &str, &[(&str, &str, &str, K)])] = &[
+    ("Library updates", "Global updates check every library entry for new chapters", &[
+        ("globalUpdateInterval", "Automatic update interval (hours)", "0 = off; minimum 6", K::Float(0.0, 168.0)),
+        ("updateMangas", "Refresh metadata", "Also update covers, titles and descriptions", K::Bool),
+        ("excludeUnreadChapters", "Skip entries with unread chapters", "", K::Bool),
+        ("excludeNotStarted", "Skip entries that haven't been started", "", K::Bool),
+        ("excludeCompleted", "Skip completed entries", "", K::Bool),
+    ]),
+    ("Downloads", "", &[
+        ("downloadsPath", "Downloads folder", "Empty = default", K::Text),
+        ("downloadAsCbz", "Save as CBZ archive", "", K::Bool),
+        ("autoDownloadNewChapters", "Auto-download new chapters", "", K::Bool),
+        ("autoDownloadNewChaptersLimit", "Auto-download limit", "New chapters per entry per update, 0 = no limit", K::Int(0.0, 100.0)),
+        ("excludeEntryWithUnreadChapters", "Skip entries with unread chapters", "Don't auto-download if there are unread chapters", K::Bool),
+        ("autoDownloadIgnoreReUploads", "Ignore re-uploads", "Don't auto-download chapters that were already read", K::Bool),
+    ]),
+    ("Automatic backups", "Created by the backend on a schedule", &[
+        ("backupInterval", "Backup interval (days)", "0 = off", K::Int(0.0, 30.0)),
+        ("backupTime", "Backup time", "HH:MM", K::Text),
+        ("backupTTL", "Keep backups for (days)", "0 = forever", K::Int(0.0, 365.0)),
+        ("backupPath", "Backup folder", "Empty = default", K::Text),
+        ("autoBackupIncludeManga", "Include library entries", "", K::Bool),
+        ("autoBackupIncludeCategories", "Include categories", "", K::Bool),
+        ("autoBackupIncludeChapters", "Include chapters", "", K::Bool),
+        ("autoBackupIncludeTracking", "Include tracking", "", K::Bool),
+        ("autoBackupIncludeHistory", "Include history", "", K::Bool),
+        ("autoBackupIncludeClientData", "Include app settings", "", K::Bool),
+        ("autoBackupIncludeServerSettings", "Include server settings", "", K::Bool),
+    ]),
+    ("Network", "", &[
+        ("maxSourcesInParallel", "Sources in parallel", "", K::Int(1.0, 20.0)),
+        ("kcefEnabled", "WebView for sources (KCEF)", "Needed by some sources; restart to apply", K::Bool),
+        ("flareSolverrEnabled", "FlareSolverr", "Solve Cloudflare challenges through a FlareSolverr instance", K::Bool),
+        ("flareSolverrUrl", "FlareSolverr URL", "", K::Text),
+        ("flareSolverrTimeout", "FlareSolverr timeout (s)", "", K::Int(10.0, 600.0)),
+        ("flareSolverrSessionName", "FlareSolverr session", "", K::Text),
+        ("flareSolverrSessionTtl", "FlareSolverr session TTL (min)", "", K::Int(1.0, 1440.0)),
+        ("flareSolverrAsResponseFallback", "Use FlareSolverr response as fallback", "", K::Bool),
+        ("socksProxyEnabled", "SOCKS proxy", "", K::Bool),
+        ("socksProxyVersion", "SOCKS version", "", K::Int(4.0, 5.0)),
+        ("socksProxyHost", "Proxy host", "", K::Text),
+        ("socksProxyPort", "Proxy port", "", K::Text),
+        ("socksProxyUsername", "Proxy username", "", K::Text),
+        ("socksProxyPassword", "Proxy password", "", K::Secret),
+    ]),
+    ("Sync (SyncYomi)", "Sync library, chapters and history with a SyncYomi server", &[
+        ("syncYomiEnabled", "Enable sync", "", K::Bool),
+        ("syncYomiHost", "Server", "", K::Text),
+        ("syncYomiApiKey", "API key", "", K::Secret),
+        ("syncInterval", "Sync interval (minutes)", "0 = manual only", K::Minutes),
+        ("syncDataManga", "Sync library entries", "", K::Bool),
+        ("syncDataCategories", "Sync categories", "", K::Bool),
+        ("syncDataChapters", "Sync chapters", "", K::Bool),
+        ("syncDataTracking", "Sync tracking", "", K::Bool),
+        ("syncDataHistory", "Sync history", "", K::Bool),
+    ]),
+    ("KOReader sync", "Share reading progress with KOReader devices (kosync)", &[
+        ("koreaderSyncStrategyForward", "Remote progress is ahead", "", K::Pick(STRATEGY)),
+        ("koreaderSyncStrategyBackward", "Remote progress is behind", "", K::Pick(STRATEGY)),
+        ("koreaderSyncChecksumMethod", "Document matching", "", K::Pick(&[("BINARY", "File contents"), ("FILENAME", "File name")])),
+    ]),
+    ("OPDS feed", "Catalog for e-readers at http://127.0.0.1:PORT/api/opds/v1.2 (reachable from other devices only with remote_access)", &[
+        ("opdsItemsPerPage", "Items per page", "", K::Int(10.0, 5000.0)),
+        ("opdsChapterSortOrder", "Chapter order", "", K::Pick(&[("DESC", "Newest first"), ("ASC", "Oldest first")])),
+        ("opdsShowOnlyUnreadChapters", "Only unread chapters", "", K::Bool),
+        ("opdsShowOnlyDownloadedChapters", "Only downloaded chapters", "", K::Bool),
+        ("opdsMarkAsReadOnDownload", "Mark read when downloaded through OPDS", "", K::Bool),
+        ("opdsEnablePageReadProgress", "Page-level read progress", "", K::Bool),
+        ("opdsSkipChapterMetadataFeed", "Skip chapter metadata feed", "", K::Bool),
+        ("opdsUseBinaryFileSizes", "Binary file sizes (KiB/MiB)", "", K::Bool),
+        ("opdsCbzMimetype", "CBZ MIME type", "", K::Pick(&[("MODERN", "Modern"), ("LEGACY", "Legacy"), ("COMPATIBLE", "Compatible")])),
+    ]),
+    ("Advanced", "", &[
+        ("localSourcePath", "Local source folder", "Series folders/archives shown under the Local source; empty = default", K::Text),
+        ("debugLogsEnabled", "Verbose backend logs", "", K::Bool),
+    ]),
+];
+
+/// "PT1H30M" → 90.
+fn iso_minutes(v: &str) -> f64 {
+    let (mut n, mut m) = (String::new(), 0.0);
+    for c in v.chars() {
+        match c {
+            '0'..='9' | '.' => n.push(c),
+            'D' | 'H' | 'M' | 'S' => {
+                m += n.parse::<f64>().unwrap_or(0.0) * match c { 'D' => 1440.0, 'H' => 60.0, 'M' => 1.0, _ => 1.0 / 60.0 };
+                n.clear();
+            }
+            _ => n.clear(),
+        }
+    }
+    m
+}
+
+const SET: &str = "mutation($s:PartialSettingsTypeInput!){setSettings(input:{settings:$s}){clientMutationId}}";
+
+/// One preferences group per SERVER entry; returns the groups (for extra rows) and a loader that fills them.
+fn server_settings(ctx: &Ctx, page: &Sections) -> (std::collections::HashMap<&'static str, adw::PreferencesGroup>, Rc<dyn Fn()>) {
+    let loading = Rc::new(Cell::new(true));
+    let fill: Rc<RefCell<Vec<Box<dyn Fn(&Value)>>>> = Rc::default();
+    let mut groups = std::collections::HashMap::new();
+    let mut keys = vec![];
+    for &(gname, desc, rows) in SERVER {
+        let g = adw::PreferencesGroup::builder().title(gname).description(desc).build();
+        for &(key, title, sub, kind) in rows {
+            keys.push(key);
+            let send = {
+                let (ctx, loading) = (ctx.clone(), loading.clone());
+                move |v: Value| {
+                    if !loading.get() {
+                        ctx.run(move |c| c.gql(SET, json!({"s": {key: v}})), |_| ())
+                    }
+                }
+            };
+            let w: gtk::Widget = match kind {
+                K::Bool => {
+                    let r = adw::SwitchRow::builder().title(title).subtitle(sub).build();
+                    r.connect_active_notify(move |r| send(json!(r.is_active())));
+                    let r2 = r.clone();
+                    fill.borrow_mut().push(Box::new(move |st| r2.set_active(st[key] == true)));
+                    r.upcast()
+                }
+                K::Int(a, b) | K::Float(a, b) => {
+                    let r = adw::SpinRow::with_range(a, b, 1.0);
+                    r.set_title(title);
+                    r.set_subtitle(sub);
+                    let float = matches!(kind, K::Float(..));
+                    r.connect_value_notify(move |r| {
+                        let v = r.value();
+                        // Backend minimum update interval is 6 h unless disabled.
+                        send(if float { json!(if key == "globalUpdateInterval" && v > 0.0 { v.max(6.0) } else { v }) } else { json!(v as i64) })
+                    });
+                    let r2 = r.clone();
+                    fill.borrow_mut().push(Box::new(move |st| r2.set_value(st[key].as_f64().unwrap_or(0.0))));
+                    r.upcast()
+                }
+                K::Minutes => {
+                    let r = adw::SpinRow::with_range(0.0, 10080.0, 5.0);
+                    r.set_title(title);
+                    r.set_subtitle(sub);
+                    r.connect_value_notify(move |r| send(json!(format!("PT{}M", r.value() as i64))));
+                    let r2 = r.clone();
+                    fill.borrow_mut().push(Box::new(move |st| r2.set_value(iso_minutes(&s(&st[key])))));
+                    r.upcast()
+                }
+                K::Text | K::Secret => {
+                    let r: adw::EntryRow = if matches!(kind, K::Secret) { adw::PasswordEntryRow::new().upcast() } else { adw::EntryRow::new() };
+                    r.set_title(&if sub.is_empty() { title.to_string() } else { format!("{title} ({sub})") });
+                    r.set_show_apply_button(true);
+                    r.connect_apply(move |e| send(json!(e.text().to_string())));
+                    let r2 = r.clone();
+                    fill.borrow_mut().push(Box::new(move |st| r2.set_text(&s(&st[key]))));
+                    r.upcast()
+                }
+                K::Pick(opts) => {
+                    let labels: Vec<&str> = opts.iter().map(|o| o.1).collect();
+                    let r = adw::ComboRow::builder().title(title).subtitle(sub).model(&gtk::StringList::new(&labels)).build();
+                    r.connect_selected_notify(move |r| send(json!(opts[r.selected() as usize].0)));
+                    let r2 = r.clone();
+                    fill.borrow_mut().push(Box::new(move |st| r2.set_selected(opts.iter().position(|o| st[key] == o.0).unwrap_or(0) as u32)));
+                    r.upcast()
+                }
+            };
+            g.add(&w);
+        }
+        page.add(&g);
+        groups.insert(gname, g);
+    }
+    let q = format!("{{settings{{{}}}}}", keys.join(" "));
+    let ctx = ctx.clone();
+    let load = Rc::new(move || {
+        let (fill, loading, q) = (fill.clone(), loading.clone(), q.clone());
+        ctx.run(move |c| c.gql(&q, json!({})), move |v| {
+            loading.set(true);
+            for f in fill.borrow().iter() {
+                f(&v["settings"]);
+            }
+            loading.set(false);
+        });
+    });
+    (groups, load)
+}
+
+/// Actions that aren't plain settings: sync now, KOReader account, cookies, server info.
+fn extra_server_rows(ctx: &Ctx, groups: &std::collections::HashMap<&'static str, adw::PreferencesGroup>) {
+    let (r, b) = button_row("Sync now", "", "Sync");
+    let (c, rr) = (ctx.clone(), r.clone());
+    let show_status = move |rr: &adw::ActionRow, st: &Value| {
+        rr.set_subtitle(&match s(&st["state"]).as_str() {
+            "" => "Never synced".to_string(),
+            "ERROR" => format!("Last sync failed: {}", s(&st["errorMessage"])),
+            state => format!("Last sync: {}", state.to_lowercase().replace('_', " ")),
+        })
+    };
+    let ss = show_status.clone();
+    b.connect_clicked(move |b| {
+        let (c2, rr, b, b2, ss) = (c.clone(), rr.clone(), b.clone(), b.clone(), ss.clone());
+        b.set_sensitive(false);
+        c.run_or(
+            |cl| {
+                let r = s(&cl.gql("mutation{startSync(input:{}){result}}", json!({}))?["startSync"]["result"]);
+                if r == "SYNC_DISABLED" {
+                    return Err("Sync is disabled: enable it and set the server first".into());
+                }
+                for _ in 0..300 {
+                    let st = cl.gql("{lastSyncStatus{state errorMessage}}", json!({}))?["lastSyncStatus"].clone();
+                    if matches!(s(&st["state"]).as_str(), "SUCCESS" | "ERROR") {
+                        return Ok(st);
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+                Err("Sync still running after 5 min".into())
+            },
+            move |st| {
+                b.set_sensitive(true);
+                ss(&rr, &st);
+                c2.toast("Sync finished")
+            },
+            move |_| b2.set_sensitive(true),
+        );
+    });
+    let rr = r.clone();
+    ctx.run(|cl| cl.gql("{lastSyncStatus{state errorMessage}}", json!({})), move |v| show_status(&rr, &v["lastSyncStatus"]));
+    groups["Sync (SyncYomi)"].add(&r);
+
+    // KOReader account.
+    let (kr, kb) = button_row("Account", "", "Log in");
+    let refresh: Rc<dyn Fn()> = {
+        let (ctx, kr, kb) = (ctx.clone(), kr.clone(), kb.clone());
+        Rc::new(move || {
+            let (kr, kb) = (kr.clone(), kb.clone());
+            ctx.run(|cl| cl.gql("{koSyncStatus{isLoggedIn serverAddress username}}", json!({})), move |v| {
+                let st = &v["koSyncStatus"];
+                let on = st["isLoggedIn"] == true;
+                kr.set_subtitle(&if on { format!("{} @ {}", s(&st["username"]), s(&st["serverAddress"])) } else { "Not connected".into() });
+                kb.set_label(if on { "Log out" } else { "Log in" });
+            });
+        })
+    };
+    refresh();
+    let c = ctx.clone();
+    kb.connect_clicked(move |b| {
+        let rf = refresh.clone();
+        if b.label().as_deref() == Some("Log out") {
+            return c.run(|cl| cl.gql("mutation{logoutKoSyncAccount(input:{}){clientMutationId}}", json!({})), move |_| rf());
+        }
+        let body = adw::PreferencesGroup::builder().margin_start(12).margin_end(12).margin_bottom(12).build();
+        let server = adw::EntryRow::builder().title("Server").text("https://sync.koreader.rocks").build();
+        let user = adw::EntryRow::builder().title("Username").build();
+        let pass = adw::PasswordEntryRow::builder().title("Password").build();
+        let go = gtk::Button::builder().label("Connect").margin_top(12).build();
+        go.add_css_class("suggested-action");
+        for w in [server.upcast_ref::<gtk::Widget>(), user.upcast_ref(), pass.upcast_ref(), go.upcast_ref()] {
+            body.add(w);
+        }
+        let tv = adw::ToolbarView::new();
+        tv.add_top_bar(&adw::HeaderBar::new());
+        tv.set_content(Some(&body));
+        let d = adw::Dialog::builder().title("KOReader sync").content_width(460).child(&tv).build();
+        let (c2, d2) = (c.clone(), d.clone());
+        go.connect_clicked(move |_| {
+            let (a, u, p, d, rf, c3) = (server.text().to_string(), user.text().to_string(), pass.text().to_string(), d2.clone(), rf.clone(), c2.clone());
+            c2.run(
+                move |cl| cl.gql("mutation($a:String!,$u:String!,$p:String!){connectKoSyncAccount(input:{serverAddress:$a,username:$u,password:$p}){message status{isLoggedIn}}}", json!({"a": a, "u": u, "p": p})),
+                move |v| {
+                    let r = &v["connectKoSyncAccount"];
+                    if r["status"]["isLoggedIn"] == true {
+                        d.close();
+                    }
+                    c3.toast(if s(&r["message"]).is_empty() { "Connected".to_string() } else { s(&r["message"]) });
+                    rf();
+                },
+            );
+        });
+        d.present(Some(&c.window));
+    });
+    groups["KOReader sync"].add(&kr);
+
+    let adv = &groups["Advanced"];
+    let (r, b) = button_row("Clear cookies", "Sign-ins and Cloudflare clearance stored for sources", "Clear");
+    let c = ctx.clone();
+    b.connect_clicked(move |_| {
+        let c2 = c.clone();
+        c.run(|cl| cl.gql("mutation{clearCookiesAndCache(input:{}){clientMutationId}}", json!({})), move |_| c2.toast("Cookies cleared"));
+    });
+    adv.add(&r);
+    let about = row("Suwayomi Server", "");
+    let a = about.clone();
+    ctx.run(
+        |cl| {
+            let mut v = cl.gql("{aboutServer{version buildType}}", json!({}))?;
+            // Asks GitHub, which rate-limits (HTTP 403): optional, never an error toast.
+            v["checkForServerUpdates"] = cl.gql("{checkForServerUpdates{channel tag}}", json!({})).map(|u| u["checkForServerUpdates"].clone()).unwrap_or_default();
+            Ok(v)
+        },
+        move |v| {
+            let ver = s(&v["aboutServer"]["version"]);
+            let newer: Vec<String> = arr(&v["checkForServerUpdates"]).iter().filter(|u| s(&u["tag"]) != ver).map(|u| format!("{} {}", s(&u["channel"]), s(&u["tag"]))).collect();
+            a.set_subtitle(&format!("{ver} ({}) · data in {}{}", s(&v["aboutServer"]["buildType"]), data_dir().join("backend").display(), if newer.is_empty() { String::new() } else { format!(" · available: {}", newer.join(", ")) }));
+        },
+    );
+    adv.add(&about);
+    adv.add(&row("Port, remote access, JVM heap", "~/.config/tsukiyo/config.toml: port = 4567, remote_access = false, jvm_max_heap = \"1g\" (restart to apply)"));
+    // Server password (basic auth). The app sends the same credentials, kept in config.toml (owner-only).
+    let (ar, ab) = button_row("Password protection", "", "Enable");
+    let refresh_auth: Rc<dyn Fn()> = {
+        let (ctx, ar, ab) = (ctx.clone(), ar.clone(), ab.clone());
+        Rc::new(move || {
+            let (ar, ab) = (ar.clone(), ab.clone());
+            ctx.run(|cl| cl.gql("{settings{authMode authUsername}}", json!({})), move |v| {
+                let on = v["settings"]["authMode"] != "NONE";
+                ar.set_subtitle(&if on { format!("On ({}) for user {}", s(&v["settings"]["authMode"]).to_lowercase().replace('_', " "), s(&v["settings"]["authUsername"])) } else { "Off: anyone who can reach the backend port can use it (relevant with remote_access)".into() });
+                ab.set_label(if on { "Disable" } else { "Enable" });
+            });
+        })
+    };
+    refresh_auth();
+    let c = ctx.clone();
+    ab.connect_clicked(move |b| {
+        let rf = refresh_auth.clone();
+        if b.label().as_deref() == Some("Disable") {
+            return c.run(
+                |cl| {
+                    cl.gql(SET, json!({"s": {"authMode": "NONE"}}))?;
+                    cl.set_auth(None);
+                    crate::config::set(&[("auth_user", None), ("auth_password", None)])?;
+                    Ok(())
+                },
+                move |_| rf(),
+            );
+        }
+        let body = adw::PreferencesGroup::builder().margin_start(12).margin_end(12).margin_bottom(12).description("HTTP basic auth for the backend API, OPDS and covers. Tsukiyo stores the same credentials in ~/.config/tsukiyo/config.toml.").build();
+        let user = adw::EntryRow::builder().title("Username").build();
+        let pass = adw::PasswordEntryRow::builder().title("Password").build();
+        let go = gtk::Button::builder().label("Enable").margin_top(12).build();
+        go.add_css_class("suggested-action");
+        for w in [user.upcast_ref::<gtk::Widget>(), pass.upcast_ref(), go.upcast_ref()] {
+            body.add(w);
+        }
+        let tv = adw::ToolbarView::new();
+        tv.add_top_bar(&adw::HeaderBar::new());
+        tv.set_content(Some(&body));
+        let d = adw::Dialog::builder().title("Password protection").content_width(460).child(&tv).build();
+        let (c2, d2) = (c.clone(), d.clone());
+        go.connect_clicked(move |_| {
+            let (u, p, d, rf) = (user.text().to_string(), pass.text().to_string(), d2.clone(), rf.clone());
+            if u.is_empty() || p.is_empty() {
+                return c2.toast("Enter a username and password");
+            }
+            c2.run(
+                move |cl| {
+                    // Persist first: if the app can't remember the password it must not turn auth on.
+                    crate::config::set(&[("auth_user", Some(&u)), ("auth_password", Some(&p))])?;
+                    cl.gql(SET, json!({"s": {"authMode": "BASIC_AUTH", "authUsername": u, "authPassword": p}}))?;
+                    cl.set_auth(Some((&u, &p)));
+                    Ok(())
+                },
+                move |_| {
+                    d.close();
+                    rf()
+                },
+            );
+        });
+        d.present(Some(&c.window));
+    });
+    adv.add(&ar);
+    let (r, b) = button_row("Reset server settings", "Restore every backend setting above to its default", "Reset");
+    b.add_css_class("destructive-action");
+    let c = ctx.clone();
+    b.connect_clicked(move |_| {
+        let c2 = c.clone();
+        c.run(|cl| cl.gql("mutation{resetSettings(input:{}){clientMutationId}}", json!({})), move |_| c2.toast("Server settings reset; reopen Settings to see them"));
+    });
+    adv.add(&r);
+}
 
 /// Rows we added to a PreferencesGroup (tagged by widget name) so they can be rebuilt.
 fn cats_rows(g: &adw::PreferencesGroup) -> Vec<gtk::Widget> {
@@ -405,6 +919,14 @@ fn tracker_login(ctx: &Ctx, id: i64, name: &str, auth_url: &str, reload: Rc<dyn 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn parses_iso_durations_as_minutes() {
+        assert_eq!(super::iso_minutes("PT0S"), 0.0);
+        assert_eq!(super::iso_minutes("PT1H30M"), 90.0);
+        assert_eq!(super::iso_minutes("P1DT2H"), 1560.0);
+        assert_eq!(super::iso_minutes("PT90S"), 1.5);
+    }
+
     #[test]
     fn redacts_secret_lines() {
         let out = super::redact("ok line\nSet-Cookie: cf=abc\nAuthorization: Bearer x\nfine");

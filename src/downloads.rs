@@ -27,7 +27,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn(bool)>) {
     usage.add_css_class("dim-label");
     usage.add_css_class("mono");
     state.add_css_class("mono");
-    let bar = gtk::Box::builder().spacing(6).build();
+    let bar = crate::wrap_bar(6);
     bar.append(&state);
     bar.append(&usage);
     bar.append(&toggle);

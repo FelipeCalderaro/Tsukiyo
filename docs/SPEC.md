@@ -2330,6 +2330,107 @@ Implemented in `src/` (single crate, about 3.9k lines) and verified against Suwa
   - Reader: continuous vertical reading appends the next chapter, with "[END] No next chapter" at the end of the series. Autoscroll (A; `,`/`.` change speed) has a speed slider. "Auto" reading mode switches to vertical for webtoon strips and remembers it per series. Fit and direction controls hide in vertical mode. Chapter navigation moved to labeled bottom-bar buttons, so Back stands alone.
   - Details: a Tracking panel edits tracker status, score and chapters read, or binds a tracker. There is a per-series reading-mode override, a chapter-order toggle, "Continue ch.N", and Esc for back.
   - Library: sort direction toggle and Ctrl+F.
+- **Komikku chapter parity (2026-11-27).** `src/chapters.rs`: a per-series Filter / Sort / Display dialog with these parts:
+  - Filters: downloaded, unread and bookmarked (any / only / exclude), plus a scanlator filter.
+  - Sort: source, number, upload date or alphabetical, with a direction.
+  - Display: source title or chapter number.
+  - "Set as default" copies the settings to global prefs.
+
+  The reader follows that order. Settings → Reader adds "Skip read", "Skip filtered" (on by default) and "Skip duplicate chapters". The details page adds chapter selection mode (bulk read, bookmark, download, delete, mark previous), Download next 1/5/10/25, and "Mark previous as read". Migration searches every source in a language, lets the user choose what to transfer (chapters, categories, tracking, settings), and offers Migrate or Copy.
+- **Komikku / backend parity (2026-11-27, second pass).** Every Suwayomi capability that has a Komikku counterpart now has UI:
+  - Settings: a table of server settings in `settings.rs`, covering library update restrictions and metadata refresh, download options (CBZ, auto-download limit, re-uploads), automatic backups, network (KCEF, FlareSolverr, SOCKS proxy), SyncYomi sync with "Sync now", KOReader sync (account and conflict strategies), OPDS, local source folder, debug logs, clear cookies, server update check and reset. Categories can be reordered and set to be included in updates or downloads, or as the default. A restore first validates the backup and lists missing sources and trackers.
+  - Library: new sorts (total chapters, latest chapter, last update check, chapter fetch date, random). Also "Update this category", "Cancel library update", "Open random entry", unread/downloaded/language badges, a cover-only grid and a continue-button toggle.
+  - Main menu (Komikku "More"): Downloaded-only mode (library and chapter lists), Incognito mode (no progress or history writes), and Statistics (`stats.rs`).
+  - Details: Edit info (title, author, artist, genres, status and description, stored as `md.edit.*` manga meta), a cover viewer with save and copy, genre tags that open a search, and Copy link. Tracking adds start and finish dates, a private flag and refresh from the tracker (`fetchTrack`).
+  - Reader: a display popover with brightness, grayscale, sepia, invert and background color, plus save page, copy page and keep screen on (idle inhibit). KOReader progress is pulled when a chapter opens (the "Ask" strategy prompts) and pushed when the reader closes.
+  - History: one entry per series, grouped by day, with search, remove and clear. Suwayomi can't reset `lastReadAt`, so these hide entries up to a timestamp instead.
+  - Extensions: "Update all" and installing from an APK file.
+
+  - Server password protection (basic auth): enabled from Settings → Advanced. The app keeps the credentials in `config.toml` (mode 600) and sends them on every backend request, including covers and pages, but never to an extension's own URLs. Verified live: without the header the backend refuses requests, and with it everything works.
+  - Duplicate check: adding an entry warns when the library already holds one with the same title, offering Cancel, Show existing or Add anyway.
+
+  Komikku README checklist (all 71 bullets, checked 2026-11-27). ✓ = done, ≈ = done as an equivalent, ✗ = not possible, — = Android-only or not applicable.
+
+  | # | Komikku feature | Tsukiyo |
+  |---|---|---|
+  | K1 | Suggestions (source's related entries) | ≈ AniList recommendations (Suwayomi doesn't expose source "related" lists) |
+  | K2 | Hidden categories | ✓ category option "Hide from library" |
+  | K3 | Theme colour from cover | ✓ the details page's primary button takes the cover's dominant colour |
+  | K4 | Custom app theme palettes | ✓ two themes plus a custom accent colour (Settings → Appearance) |
+  | K5 | Bulk favourite | ✓ Browse selection mode |
+  | K6 | Source and language indicators in library | ✓ language badge, source in list view and filters |
+  | K7 | Feed from all sources | ✓ |
+  | K8 | Fast browsing for big libraries | — (desktop, data already local) |
+  | K9 | Grouped Updates tab | ✓ grouped by day and series |
+  | K10 | Update notification with cover | ✓ |
+  | K11 | Two-way tracker sync | ✓ refreshing a series pulls tracker progress and marks chapters read |
+  | K12 | Saved-search chips | ✓ |
+  | K13 | Panorama cover | ✓ wide covers shown whole |
+  | K14 | Merge several library entries | ✓ client-side (`md.merged` meta, combined chapter list) |
+  | K15 | Range selection in migration | ✓ selection mode (range select) feeds migration |
+  | K16 | Enable/disable repos | ✓ client-side switch per repository |
+  | K17 | Update error screen + migrate | ✓ |
+  | K18 | To-be-updated screen | ✓ Updates → "To be updated" |
+  | K19 | Source search and NSFW filter | ✓ Extensions 18+ toggle and search; library SFW/NSFW filter |
+  | K20 | Feed backup/sync/reorder | ≈ feed lives in app prefs, so it's in backups and sync; no reordering |
+  | K21 | Long-press add/remove everywhere | ✓ |
+  | K22 | Dock resume button left/right | ✓ |
+  | K23 | Progress banner (sync/restore/update) | ✓ |
+  | K24 | Auto-install app updates | — (the AppImage is updated by the user or AppImageLauncher) |
+  | K25 | Refresh interval for downloaded storage | — (the backend owns storage) |
+  | K26–28 | Includes SY, kept up to date, more themes and UI | see the SY rows |
+  | M1–M9 | Mihon: online and local reading, configurable reader, trackers, categories, light/dark themes, scheduled updates, backups, continue button | ✓ all |
+  | SY1 | Feed tab | ✓ |
+  | SY2 | Automatic webtoon detection | ✓ "Auto" mode |
+  | SY3 | Recommendations (MAL/AniList) | ✓ AniList |
+  | SY4 | Lewd filter | ✓ |
+  | SY5–6 | Tracking filter / search by tracking | ✓ Tracked / Not tracked filters |
+  | SY7 | Custom source categories | ≈ pinned sources |
+  | SY8–9 | Edit info; cover view, save and share | ✓ |
+  | SY10 | Dynamic categories | ≈ source, language and status filters |
+  | SY11 | Smart background | ✓ |
+  | SY12 | Force-disable webtoon zoom | — (zoom is keyboard-only here) |
+  | SY13, SY26, CS1 | E-Hentai/ExHentai features and custom source | ✗ Suwayomi runs only standard extensions |
+  | SY14 | Quick clean titles | ≈ Edit info |
+  | SY15–19 | Migration, saved searches, autoscroll, preloading, cache size | ✓ |
+  | SY20 | Batch import of sources | ≈ repositories and bulk "Update all" |
+  | SY21 | Advanced source settings | ✓ source preferences |
+  | SY22 | Tag click → search | ✓ (global search) |
+  | SY23 | Merge copies of a manga | ✓ (see K14) |
+  | SY24 | Drag-and-drop library order | ✓ "Custom" sort: drag a cover onto another |
+  | SY25 | Library search engine (exclude, quotes) | ✓ |
+  | SY27–28, X1–5 | Extension-specific enhancements (MangaDex, NHentai…) | ✗ need Komikku's in-app source code, which Suwayomi doesn't run |
+
+  KOReader sync, tested against a stand-in kosync server: login, logout and push work. On pull, the bundled backend (v2.4.2373) fetches the remote progress but never reports a conflict or applies remote progress ("Ask" or "Use remote progress"), even when upstream master's rules say it should. The app's prompt is wired to the `syncConflict` field and will work once a backend version returns it.
+
+  Also beyond Komikku, because the backend supports it: SyncYomi, KOReader sync, OPDS settings, server password, SOCKS proxy, FlareSolverr.
+
+- **UX declutter (2026-11-27).**
+  - Details: the description collapses to a 3-line preview with More/Less. Markdown links and runs of blank lines are tidied. Tags are one wrapping line of links (`theme:magic` → "Magic", duplicates dropped), showing the first 8 then "+N more". Tracker panels start folded. Together these put the chapter list on the first screen.
+  - Library: one toolbar row. Filters, source, language and sort moved into a "Filter & sort" popover whose label counts the active filters. The search syntax moved to a tooltip.
+  - Settings: split into sections (General, Library, Reader, Tracking & sync, Data, Server) instead of one long scroll.
+  - Fixes:
+    - Thumbnails in Updates, migration, recommendations and extensions use a fixed-size helper (`thumb`). A bare Picture grew to full cover size whenever its row had room.
+    - The hidden library selection bar no longer sets the window's minimum width.
+- **Responsiveness and reader input (2026-11-27).** Every screen was checked from 360 px wide up to 2560×1000. Narrow widths were tested on Broadway; wide and tall shapes used real Hyprland windows, floated and resized by PID. No screen forces a minimum window width or panics. The dev hooks `MD_SIZE=WxH` and `MD_MEASURE=1` print the widgets wider than the window.
+  - Toolbars wrap (`wrap_bar`) instead of setting a minimum width. Hidden bulk-action bars scroll.
+  - One shared narrow breakpoint (`narrow()`) exists because a window applies only one breakpoint at a time. Library stacks its search above the controls, and Settings switches to icon tabs.
+  - Pages that are rebuilt (details, reader) use a breakpoint bin around the whole page (`narrow_bin`). Details then puts the cover above the info, and the reader shortens its chapter buttons.
+  - The reader's mode, scaling and direction controls moved into the display popover, so the header fits any width.
+  - Reader scaling defaults to **Fit width** (selectable in the reader and Settings). Webtoon mode fills the window width by default; Settings → Reader has an optional cap, and +/− adjust it.
+  - Webtoon page heights follow the column's real width, re-checked every frame, so tiling resizes never letterbox the strip.
+  - Input: ↓/↑ (or j/k) scroll smoothly by about a sixth of the screen and turn the page at a page's edge. Space and Page Up/Down move a full screen. ←/→ and a horizontal swipe turn the page straight away. A mouse drag scrolls webtoon chapters, and in paged modes it pans a zoomed page. Scroll steps are ignored while a chapter's saved position is still being restored, so an early key press can no longer pull in the next chapter.
+  - Verified on real windows. The test page had a red frame, and each mode was measured at 360×900, 700×1000, 1600×1000, 2560×600 and 1000×400:
+    - Fit width spans the full window width at every shape.
+    - Fit page shows the whole page, centred.
+    - Fit height fills the view height exactly.
+    - A saved per-series scaling choice still overrides the Fit width default.
+  - Drag and swipe were checked by emitting real gesture signals (dev action `drag:<dx>:<dy>`). The default key bindings have a unit test.
+  - Real input, checked on a floated test window with a uinput absolute pointer and `wtype`. A physical drag scrolls the webtoon strip 1:1 with the offsets GTK delivers, and real ↓/↑ presses step about 118 px. Both drag handlers now also apply the final offset on drag-end. A saved per-series scaling choice is honoured for every mode (width, page, height, original). Paged-mode keys and swipes were run through the reader's real key controller and drag gesture (dev actions `key:<name>` and `drag:<dx>:<dy>`) in a real window: →/← turn one page immediately even on a tall Fit width page, ↓ scrolls within it, and swipes turn the page.
+  - The webtoon strip spans the full window width at all five shapes, measured at 30%, 50% and 70% of the height. Every tab and the details page were reviewed visually at 360×900, 1000×400 and 2560×600 on real windows.
+  - Cover grids default to as many columns as fit: 14 at 2560 px instead of GTK's default 7 (Browse) or the old fixed 10 (Library). Settings → Library still caps them, with 0 meaning auto.
+  - Icon buttons in wrapping toolbars are grouped (`icon_group`), so narrow tiles use fewer rows. Search fields keep a usable minimum width.
+  - The Settings server-update check asks GitHub, which rate-limits it (HTTP 403). It's now optional; before, it failed the whole request and showed an error toast at startup. Debug builds also print every error toast to stderr.
 - **AppImage.** `packaging/appimage/build.sh` produces a 294 MB Type 2 AppImage. Verified on the host (Arch, glibc 2.44):
   - The backend starts from the bundled JRE inside the image mount, with no system Java.
   - Data goes to `~/.local/share/tsukiyo`.
@@ -2344,7 +2445,7 @@ Deviations from the original text, all chosen to cut code:
 
 - No frontend SQLite. See ADR-008.
 - No Relm4. See ADR-004.
-- `ureq` instead of `reqwest`, because all traffic is loopback (no tokio, no TLS).
+- `ureq` instead of `reqwest`, because backend traffic is loopback (no tokio). TLS (rustls) is used only for the opt-in AniList recommendations.
 - GraphQL results are kept as `serde_json::Value` rather than generated types.
 - One crate instead of the §24 workspace.
 

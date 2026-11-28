@@ -6,14 +6,25 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 const LIMIT: usize = 150;
+/// Client-side repo state (Suwayomi has no per-repo switch or trust model): disabled index URLs, trusted signing keys.
+const DISABLED_REPOS: &str = "md.ext.disabled_repos";
+const TRUSTED_KEYS: &str = "md.ext.trusted_keys";
+
+fn pref_list(ctx: &Ctx, k: &str) -> Vec<String> {
+    serde_json::from_str(&ctx.pref(k, "[]")).unwrap_or_default()
+}
 
 pub fn page(ctx: &Ctx) -> gtk::Widget {
-    let search = gtk::SearchEntry::builder().placeholder_text("Search extensions").hexpand(true).build();
+    let search = gtk::SearchEntry::builder().placeholder_text("Search extensions").hexpand(true).width_chars(24).build();
     let show = gtk::DropDown::from_strings(&["Installed", "Updates", "All"]);
     let lang = gtk::DropDown::from_strings(&["All languages"]);
     let refresh = gtk::Button::builder().icon_name("view-refresh-symbolic").tooltip_text("Refresh repositories").build();
-    let bar = gtk::Box::builder().spacing(6).build();
-    for w in [search.upcast_ref::<gtk::Widget>(), show.upcast_ref(), lang.upcast_ref(), refresh.upcast_ref()] {
+    let sfw = gtk::ToggleButton::builder().label("18+").tooltip_text("Show 18+ extensions").active(ctx.pref("md.ext.show_nsfw", "true") == "true").build();
+    let update_all = gtk::Button::builder().label("Update all").tooltip_text("Update every extension with a pending update").build();
+    let install_file = gtk::Button::builder().icon_name("document-open-symbolic").tooltip_text("Install extension from an APK file").build();
+    let bar = crate::wrap_bar(6);
+    let icons = crate::icon_group(&[sfw.upcast_ref(), install_file.upcast_ref(), refresh.upcast_ref()]);
+    for w in [search.upcast_ref::<gtk::Widget>(), show.upcast_ref(), lang.upcast_ref(), update_all.upcast_ref(), icons.upcast_ref()] {
         bar.append(w);
     }
     let list = boxed_list();
@@ -30,9 +41,10 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
 
     let data: Rc<RefCell<Vec<Value>>> = Rc::default();
     let render: Rc<dyn Fn()> = {
-        let (ctx, data, list, search, show, lang, note) = (ctx.clone(), data.clone(), list.clone(), search.clone(), show.clone(), lang.clone(), note.clone());
+        let (ctx, data, list, search, show, lang, note, sfw) = (ctx.clone(), data.clone(), list.clone(), search.clone(), show.clone(), lang.clone(), note.clone(), sfw.clone());
         Rc::new(move || {
             list.remove_all();
+            let disabled = pref_list(&ctx, DISABLED_REPOS);
             let q = search.text().to_lowercase();
             let l = lang.selected_item().and_downcast::<gtk::StringObject>().map(|s| s.string().to_string()).filter(|_| lang.selected() > 0);
             let d = data.borrow();
@@ -44,6 +56,8 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
                     _ => true,
                 })
                 .filter(|e| l.as_ref().is_none_or(|l| *l == s(&e["lang"])))
+                .filter(|e| sfw.is_active() || s(&e["contentWarning"]) == "NONE")
+                .filter(|e| e["isInstalled"] == true || !disabled.contains(&s(&e["extensionStore"]["indexUrl"])))
                 .filter(|e| q.is_empty() || format!("{} {}", s(&e["name"]), s(&e["pkgName"])).to_lowercase().contains(&q))
                 .collect();
             note.set_text(&if matching.len() > LIMIT { format!("{} matches, showing the first {LIMIT}. Refine the search.", matching.len()) } else { format!("{} extensions", matching.len()) });
@@ -61,8 +75,7 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
                 // Extensions are third-party executable code: show package, version and origin (SPEC §16.1).
                 let sub = format!("{pkg} · v{} · {} · {}{}", s(&e["versionName"]), s(&e["lang"]), s(&e["extensionStore"]["name"]), if flags.is_empty() { String::new() } else { format!(" · [WARN] {}", flags.join(", ")) });
                 let r = row(&s(&e["name"]), &sub);
-                let icon = gtk::Picture::builder().width_request(32).height_request(32).can_shrink(true).build();
-                crate::load_cover(&ctx, &s(&e["iconUrl"]), &icon);
+                let icon = crate::thumb(&ctx, &s(&e["iconUrl"]), 32, 32, gtk::ContentFit::Contain);
                 r.add_prefix(&icon);
                 let mut buttons: Vec<(&str, &str)> = vec![];
                 if e["isInstalled"] == true {
@@ -80,7 +93,23 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
                     }
                     let (c, pkg, data, name) = (ctx.clone(), pkg.clone(), data.clone(), s(&e["name"]));
                     let op = op.to_string();
+                    let (key, store) = (s(&e["extensionStore"]["signingKey"]), s(&e["extensionStore"]["name"]));
                     b.connect_clicked(move |b| {
+                        // Komikku extension trust: installing from a repository asks once to trust its signing key.
+                        if op == "install" && !key.is_empty() && !pref_list(&c, TRUSTED_KEYS).contains(&key) {
+                            let d = adw::AlertDialog::new(Some("Trust this repository?"), Some(&format!("Extensions run code on this computer. Install from \"{store}\" (signing key {}…)?", key.chars().take(16).collect::<String>())));
+                            d.add_responses(&[("cancel", "Cancel"), ("trust", "Trust and install")]);
+                            d.set_response_appearance("trust", adw::ResponseAppearance::Suggested);
+                            let (c2, key, b2) = (c.clone(), key.clone(), b.clone());
+                            d.connect_response(Some("trust"), move |_, _| {
+                                let mut keys = pref_list(&c2, TRUSTED_KEYS);
+                                keys.push(key.clone());
+                                c2.set_pref(TRUSTED_KEYS, &serde_json::to_string(&keys).unwrap_or_default());
+                                b2.emit_clicked();
+                            });
+                            d.present(Some(&c.window));
+                            return;
+                        }
                         b.set_sensitive(false);
                         let (pkg, op2, c2, data, b, name) = (pkg.clone(), op.clone(), c.clone(), data.clone(), b.clone(), name.clone());
                         let (b2, op) = (b.clone(), op.clone());
@@ -116,7 +145,7 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
                     if fetch {
                         c.gql("mutation{fetchExtensions(input:{}){clientMutationId}}", json!({}))?;
                     }
-                    c.gql("{extensions{nodes{pkgName name lang versionName isInstalled hasUpdate isObsolete contentWarning iconUrl extensionStore{name}}} extensionStores{nodes{name indexUrl badgeLabel isLegacy signingKey}}}", json!({}))
+                    c.gql("{extensions{nodes{pkgName name lang versionName isInstalled hasUpdate isObsolete contentWarning iconUrl extensionStore{name indexUrl signingKey}}} extensionStores{nodes{name indexUrl badgeLabel isLegacy signingKey}}}", json!({}))
                 },
                 move |v| {
                     let mut items = arr(&v["extensions"]["nodes"]);
@@ -140,6 +169,18 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
                             let (url, rr) = (url.clone(), rr.clone());
                             c.run(move |cl| cl.gql("mutation($u:String!){removeExtensionStore(input:{indexUrl:$u}){clientMutationId}}", json!({"u": url})), move |_| rr.set_visible(false));
                         });
+                        let on = gtk::Switch::builder().active(!pref_list(&ctx2, DISABLED_REPOS).contains(&s(&st["indexUrl"]))).valign(gtk::Align::Center).tooltip_text("Show this repository's extensions").build();
+                        let (c, u, rr) = (ctx2.clone(), s(&st["indexUrl"]), render.clone());
+                        on.connect_active_notify(move |w| {
+                            let mut l = pref_list(&c, DISABLED_REPOS);
+                            l.retain(|x| *x != u);
+                            if !w.is_active() {
+                                l.push(u.clone());
+                            }
+                            c.set_pref(DISABLED_REPOS, &serde_json::to_string(&l).unwrap_or_default());
+                            rr();
+                        });
+                        r.add_suffix(&on);
                         r.add_suffix(&del);
                         repos.append(&r);
                     }
@@ -154,12 +195,52 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
 
     let r = render.clone();
     search.connect_search_changed(move |_| r());
+    let (r, c) = (render.clone(), ctx.clone());
+    sfw.connect_toggled(move |b| {
+        c.set_pref("md.ext.show_nsfw", if b.is_active() { "true" } else { "false" });
+        r()
+    });
     for dd in [&show, &lang] {
         let r = render.clone();
         dd.connect_selected_notify(move |_| r());
     }
     let l = load.clone();
     refresh.connect_clicked(move |_| l(true));
+    let (c, l, d) = (ctx.clone(), load.clone(), data.clone());
+    update_all.connect_clicked(move |_| {
+        let ids: Vec<String> = d.borrow().iter().filter(|e| e["hasUpdate"] == true).map(|e| s(&e["pkgName"])).collect();
+        if ids.is_empty() {
+            return c.toast("All extensions are up to date");
+        }
+        let (n, c2, l) = (ids.len(), c.clone(), l.clone());
+        c.run(move |cl| cl.gql("mutation($i:[String!]!){updateExtensions(input:{ids:$i,patch:{update:true}}){clientMutationId}}", json!({"i": ids})), move |_| {
+            c2.toast(format!("Updated {n} extensions"));
+            l(false)
+        });
+    });
+    let (c, l) = (ctx.clone(), load.clone());
+    install_file.connect_clicked(move |_| {
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("Android package (.apk)"));
+        filter.add_suffix("apk");
+        let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        let (c2, l) = (c.clone(), l.clone());
+        gtk::FileDialog::builder().title("Install extension APK").filters(&filters).build().open(Some(&c.window), gtk::gio::Cancellable::NONE, move |r| {
+            let Some(p) = r.ok().and_then(|f| f.path()) else { return };
+            let (c3, l) = (c2.clone(), l.clone());
+            c2.run(
+                move |cl| {
+                    let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    cl.upload("mutation($f:Upload!){installExternalExtension(input:{extensionFile:$f}){extension{name}}}", "f", &name, std::fs::read(&p)?)
+                },
+                move |v| {
+                    c3.toast(format!("Installed {}", s(&v["installExternalExtension"]["extension"]["name"])));
+                    l(false)
+                },
+            );
+        });
+    });
     let (c, l) = (ctx.clone(), load.clone());
     add.connect_apply(move |e| {
         let url = e.text().trim().to_string();

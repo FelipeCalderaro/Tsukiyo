@@ -104,7 +104,15 @@ fn palette_css(dark: bool) -> String {
     let accent = if dark { "plate_cyan" } else { "ink" };
     css.push_str(&format!("@define-color accent_color @{accent};\n"));
     // libadwaita ≥ 1.6 styles through CSS variables; @define-color above covers the 1.5 baseline.
-    let value = |token: &str| COLORS.iter().find(|c| c.0 == token).map(|c| if dark { c.1 } else { c.2 }).unwrap_or("#ff00ff");
+    let custom = ACCENT.with_borrow(|a| a.clone());
+    let value = |token: &str| match (&custom, token) {
+        // Komikku custom theme colour replaces plate-cyan (accent backgrounds, focus).
+        (Some(c), "plate_cyan") => c.clone(),
+        _ => COLORS.iter().find(|c| c.0 == token).map(|c| if dark { c.1 } else { c.2 }).unwrap_or("#ff00ff").to_string(),
+    };
+    if let Some(c) = &custom {
+        css.push_str(&format!("@define-color plate_cyan {c};\n@define-color accent_bg_color {c};\n"));
+    }
     css.push_str(":root {\n");
     for (adw, token) in ADW.iter().chain(&[("accent_color", accent)]) {
         css.push_str(&format!("  --{}: {};\n", adw.replace('_', "-"), value(token)));
@@ -115,6 +123,7 @@ fn palette_css(dark: bool) -> String {
 
 thread_local! {
     static PALETTE: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
+    static ACCENT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Install the stylesheet and keep the palette in sync with the light/dark state.
@@ -139,6 +148,12 @@ fn refresh(sm: &adw::StyleManager) {
             p.load_from_string(&palette_css(sm.is_dark()));
         }
     });
+}
+
+/// Custom accent colour ("#rrggbb"), or None for the design system's plate cyan.
+pub fn set_accent(hex: Option<&str>) {
+    ACCENT.with_borrow_mut(|a| *a = hex.filter(|h| h.len() == 7 && h.starts_with('#')).map(String::from));
+    refresh(&adw::StyleManager::default());
 }
 
 /// Theme preference: "dark" (Night shift), "light" (Newsprint) or "system".

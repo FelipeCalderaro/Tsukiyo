@@ -200,7 +200,15 @@ struct R {
     scale: gtk::Scale,
     page_label: gtk::Label,
     toolbar: adw::ToolbarView,
+    /// Bars hidden (toggled from the middle of the page, or fullscreen): they come back over the page on hover.
+    bars_hidden: Cell<bool>,
     syncing_scale: Cell<bool>,
+    /// Split wide pages: which half of the current page is shown (0 = first in reading order).
+    half: Cell<u8>,
+    /// The running smooth-scroll animation (replaced, not stacked, on key repeat).
+    scroll_anim: RefCell<Option<adw::TimedAnimation>>,
+    /// Smart background: page edge colour per page index.
+    edges: RefCell<HashMap<usize, [u8; 3]>>,
     /// Chapters currently laid out back to back (one in paged modes, several in continuous vertical reading).
     segs: RefCell<Vec<Seg>>,
     appending: Cell<bool>,
@@ -216,6 +224,7 @@ struct R {
     speed: gtk::Scale,
     /// Fit and direction only mean something in paged modes; hidden in vertical scroll.
     paged_controls: Vec<gtk::Widget>,
+    display_btn: gtk::MenuButton,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -297,16 +306,24 @@ impl R {
             return;
         }
         let (pages, generation, weak) = (self.pages.borrow().clone(), self.generation.get(), Rc::downgrade(self));
+        // Komikku crop borders / rotate wide pages: paged modes only (webtoon strips must stay continuous).
+        let paged = self.mode.get() != Mode::Vertical;
+        let crop = paged && self.ctx.pref(CROP, "false") == "true";
+        let rotate = paged && self.ctx.pref(ROTATE_WIDE, "false") == "true";
+        let smart = self.ctx.pref("md.reader.background", "theme") == "auto";
         self.ctx.run(
-            move |c| Ok(pages.load(&c, i).and_then(texture).map_err(|e| e.to_string())),
-            move |r: std::result::Result<gdk::Texture, String>| {
+            move |c| Ok(pages.load(&c, i).and_then(texture).map(|t| process(t, crop, rotate)).map(|t| { let e = smart.then(|| edge_color(&t)); (t, e) }).map_err(|e| e.to_string())),
+            move |r: std::result::Result<(gdk::Texture, Option<[u8; 3]>), String>| {
                 let Some(me) = weak.upgrade() else { return };
                 if me.generation.get() != generation {
                     return;
                 }
                 me.loading.borrow_mut().remove(&i);
                 match r {
-                    Ok(t) => {
+                    Ok((t, edge)) => {
+                        if let Some(e) = edge {
+                            me.edges.borrow_mut().insert(i, e);
+                        }
                         if let Some(p) = me.vpics.borrow().get(i) {
                             me.set_vpic(i, p, Some(&t));
                         }
@@ -360,7 +377,20 @@ impl R {
             if self.rtl.get() {
                 t.reverse();
             }
+            if self.split_active() {
+                // RTL reads the right half first.
+                let right = self.rtl.get() == (self.half.get() == 0);
+                t = vec![split_half(&t[0], right)];
+            }
             self.view.set_pages(t, from_end, self.rtl.get());
+            if let Some(e) = self.edges.borrow().get(&shown[0]) {
+                SMART_BG.with(|p| p.load_from_string(&format!(".reader {{ background: rgb({},{},{}); }}", e[0], e[1], e[2])));
+            }
+            // Komikku page transition: a short fade-in on page turn.
+            if self.ctx.pref(ANIMATE, "true") == "true" {
+                let target = adw::PropertyAnimationTarget::new(&self.view, "opacity");
+                adw::TimedAnimation::builder().widget(&self.view).value_from(0.35).value_to(1.0).duration(140).target(&target).build().play();
+            }
         }
         self.preload();
         self.update_labels();
@@ -383,9 +413,16 @@ impl R {
         self.title.set_subtitle(&chapter);
     }
 
+    /// Komikku "split wide pages": single-page mode shows a landscape page as two halves.
+    fn split_active(&self) -> bool {
+        self.mode.get() == Mode::Single && self.ctx.pref(SPLIT, "false") == "true" && self.ctx.pref(ROTATE_WIDE, "false") != "true" && self.is_wide(self.cur.get())
+    }
+
     fn go(self: &Rc<Self>, i: usize, from_end: bool) {
         let i = i.min(self.n().saturating_sub(1));
         self.cur.set(i);
+        // Going backwards lands on the second half of a split page.
+        self.half.set(from_end as u8);
         if self.mode.get() == Mode::Vertical {
             self.scroll_to(i, 0.0);
         } else {
@@ -401,6 +438,10 @@ impl R {
         if self.view.scroll_by(self.view.height() as f64 * 0.9) {
             return;
         }
+        if self.split_active() && self.half.get() == 0 {
+            self.half.set(1);
+            return self.render(false);
+        }
         let nx = self.shown(self.cur.get()).last().map_or(0, |l| l + 1);
         if nx >= self.n() {
             return self.switch_chapter(1);
@@ -415,6 +456,10 @@ impl R {
         if self.view.scroll_by(-(self.view.height() as f64) * 0.9) {
             return;
         }
+        if self.split_active() && self.half.get() == 1 {
+            self.half.set(0);
+            return self.render(true);
+        }
         if self.cur.get() == 0 {
             return self.switch_chapter(-1);
         }
@@ -423,8 +468,17 @@ impl R {
 
     /// Page jump (no in-page scrolling), used by left/right in vertical mode.
     fn jump(self: &Rc<Self>, forward: bool) {
+        // Paged: ←/→ and swipes turn the page straight away (↓/↑ scroll within a tall page).
         if self.mode.get() != Mode::Vertical {
-            return if forward { self.next() } else { self.prev() };
+            let cur = self.cur.get();
+            return if forward {
+                let nx = self.shown(cur).last().map_or(0, |l| l + 1);
+                if nx >= self.n() { self.switch_chapter(1) } else { self.go(nx, false) }
+            } else if cur == 0 {
+                self.switch_chapter(-1)
+            } else {
+                self.go(self.prev_index(cur), false)
+            };
         }
         let cur = self.cur.get();
         if forward && cur + 1 < self.n() {
@@ -456,8 +510,21 @@ impl R {
 
     // ------------------------------------------------ vertical (webtoon) mode
     /// Column width in vertical mode (viewport width, capped by the webtoon width setting).
+    /// Width the vertical pages actually get: the clamp's child once allocated, else the viewport capped by the clamp.
     fn column_width(&self) -> f64 {
-        (self.vscroll.width() as f64).min(self.vclamp.maximum_size() as f64).max(100.0)
+        match self.vbox.width() {
+            w if w > 0 => w as f64,
+            _ => (self.vscroll.width() as f64).min(self.vclamp.maximum_size() as f64).max(100.0),
+        }
+    }
+
+    /// Hidden bars overlay the page (it keeps its full size) instead of taking space.
+    fn hide_bars(&self, hide: bool) {
+        self.bars_hidden.set(hide);
+        self.toolbar.set_extend_content_to_top_edge(hide);
+        self.toolbar.set_extend_content_to_bottom_edge(hide);
+        self.toolbar.set_reveal_top_bars(!hide);
+        self.toolbar.set_reveal_bottom_bars(!hide);
     }
 
     /// Pictures get explicit heights (width × aspect): GtkPicture with can-shrink reports no height-for-width here.
@@ -496,7 +563,8 @@ impl R {
                 p
             })
             .collect();
-        self.vclamp.set_maximum_size(self.ctx.pref_n("md.reader.webtoon_width", 900) as i32);
+        self.vclamp.set_maximum_size(webtoon_cap(&self.ctx));
+        self.vclamp.set_tightening_threshold(webtoon_cap(&self.ctx));
         for (i, p) in pics.iter().enumerate() {
             if let Some(t) = self.cached(i) {
                 p.set_paintable(Some(&t));
@@ -544,6 +612,11 @@ impl R {
     }
 
     fn vertical_step(self: &Rc<Self>, k: f64) {
+        // While the saved position is still being restored the layout isn't final: an early key press would read
+        // "at the end" and pull in the next chapter.
+        if self.restoring.get() {
+            return;
+        }
         let adj = self.vscroll.vadjustment();
         let target = adj.value() + adj.page_size() * k;
         if k > 0.0 && adj.value() + adj.page_size() >= adj.upper() - 1.0 {
@@ -552,7 +625,14 @@ impl R {
         if k < 0.0 && adj.value() <= 0.0 {
             return self.switch_chapter(-1);
         }
-        adj.set_value(target);
+        // Short animation so arrow/page keys glide instead of jumping; a new step starts from wherever it is.
+        let target = target.clamp(adj.lower(), adj.upper() - adj.page_size());
+        if let Some(old) = self.scroll_anim.borrow_mut().take() {
+            old.pause();
+        }
+        let anim = adw::TimedAnimation::builder().widget(&self.vscroll).value_from(adj.value()).value_to(target).duration(140).target(&adw::PropertyAnimationTarget::new(&adj, "value")).build();
+        anim.play();
+        *self.scroll_anim.borrow_mut() = Some(anim);
     }
 
     fn on_vscroll(self: &Rc<Self>) {
@@ -618,6 +698,17 @@ impl R {
         }
     }
 
+    /// The page being read (top of the viewport in vertical mode), decoded.
+    fn page_texture(&self, f: impl FnOnce(&Ctx, gdk::Texture) + 'static) {
+        let i = self.cur.get();
+        if let Some(t) = self.cached(i) {
+            return f(&self.ctx, t);
+        }
+        let pages = self.pages.borrow().clone();
+        let ctx = self.ctx.clone();
+        ctx.clone().run(move |c| pages.load(&c, i).and_then(texture), move |t| f(&ctx, t));
+    }
+
     fn save_setting(&self, key: &str, value: &str) {
         let Some(m) = self.o.borrow().manga_id else {
             return self.ctx.set_pref(&format!("md.reader.{key}"), value);
@@ -640,7 +731,7 @@ impl R {
 
     fn save_now(&self) {
         let cur = self.cur.get();
-        if self.n() == 0 || self.restoring.get() {
+        if self.n() == 0 || self.restoring.get() || self.ctx.pref(crate::INCOGNITO, "false") == "true" {
             return;
         }
         let seg = self.seg_of(cur);
@@ -694,24 +785,34 @@ impl R {
         let weak = Rc::downgrade(self);
         let generation = self.generation.get();
         self.ctx.run(
-            move |c| -> Result<(Pages, usize, f64)> {
+            move |c| -> Result<(Pages, usize, f64, Option<(String, usize)>)> {
                 if let Some(p) = local {
                     let mut it = saved_local.as_deref().unwrap_or("0 0").split(' ');
                     let page = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
                     let frac = it.next().and_then(|x| x.parse().ok()).unwrap_or(0.0);
-                    return Ok((Pages::open(&p)?, page, frac));
+                    return Ok((Pages::open(&p)?, page, frac, None));
                 }
                 let (id, _stale) = ch.ok_or("no chapter")?;
                 let pages = c.pages(id)?;
+                // KOReader sync: pull remote progress first (the backend applies it unless the strategy says to ask).
+                let mut conflict = None;
+                if c.gql("{koSyncStatus{isLoggedIn}}", json!({})).is_ok_and(|v| v["koSyncStatus"]["isLoggedIn"] == true) {
+                    if let Ok(v) = c.gql("mutation($i:Int!){pullKoSyncProgress(input:{chapterId:$i}){syncConflict{deviceName remotePage}}}", json!({"i": id})) {
+                        let k = &v["pullKoSyncProgress"]["syncConflict"];
+                        if let Some(p) = k["remotePage"].as_u64() {
+                            conflict = Some((s(&k["deviceName"]), p as usize));
+                        }
+                    }
+                }
                 // Read the saved position fresh: the chapter list we were opened with may predate the last session.
                 let ch = &c.gql("query($i:Int!){chapter(id:$i){isRead lastPageRead meta{key value}}}", json!({"i": id}))?["chapter"];
                 let (read, last) = (ch["isRead"] == true, ch["lastPageRead"].as_u64().unwrap_or(0) as usize);
                 let frac = crate::arr(&ch["meta"]).iter().find(|m| m["key"] == "md.scroll").and_then(|m| s(&m["value"]).parse().ok()).unwrap_or(0.0);
                 // A finished chapter starts over; an unfinished one resumes at its page and scroll offset.
                 let (last, frac) = if read && last + 1 >= pages.len() { (0, 0.0) } else { (last, frac) };
-                Ok((Pages::Remote(pages), last, frac))
+                Ok((Pages::Remote(pages), last, frac, conflict))
             },
-            move |(pages, start, frac)| {
+            move |(pages, start, frac, conflict)| {
                 let Some(me) = weak.upgrade().filter(|m| m.generation.get() == generation) else { return };
                 let n = pages.len();
                 *me.pages.borrow_mut() = Arc::new(Pages::Concat(vec![Arc::new(pages)]));
@@ -723,12 +824,23 @@ impl R {
                 me.cur.set(start);
                 me.restore_frac.set(frac);
                 me.apply_mode();
+                if let Some((device, page)) = conflict.filter(|c| c.1 != start && c.1 < n) {
+                    let d = adw::AlertDialog::new(Some("Progress from KOReader"), Some(&format!("{device} is on page {}. You're on page {}.", page + 1, start + 1)));
+                    d.add_responses(&[("keep", "Stay here"), ("jump", "Go to remote page")]);
+                    d.set_response_appearance("jump", adw::ResponseAppearance::Suggested);
+                    let w = Rc::downgrade(&me);
+                    d.connect_response(Some("jump"), move |_, _| { if let Some(r) = w.upgrade() { r.go(page, false) } });
+                    d.present(Some(&me.ctx.window));
+                }
             },
         );
     }
 
     /// Mark a fully scrolled-past chapter as read (continuous mode) and push progress to trackers.
     fn mark_read(&self, seg: Seg) {
+        if self.ctx.pref(crate::INCOGNITO, "false") == "true" {
+            return;
+        }
         let o = self.o.borrow();
         let (Some(ch), manga) = (o.chapters.get(seg.chapter), o.manga_id) else { return };
         let (id, last) = (ch.id, seg.len.saturating_sub(1));
@@ -857,6 +969,15 @@ impl R {
         match a {
             "next" => self.next(),
             "prev" => self.prev(),
+            // Arrow keys: small smooth scroll through the chapter; at a page's edge (paged modes) turn the page.
+            "scroll_down" | "scroll_up" => {
+                let k = if a == "scroll_down" { 0.15 } else { -0.15 };
+                if self.mode.get() == Mode::Vertical {
+                    self.vertical_step(k);
+                } else if !self.view.scroll_by(self.view.height() as f64 * k) {
+                    if k > 0.0 { self.next() } else { self.prev() }
+                }
+            }
             "right" => self.jump(!rtl),
             "left" => self.jump(rtl),
             "first" => self.go(0, false),
@@ -882,15 +1003,19 @@ impl R {
             }
             "prev_chapter" => self.switch_chapter(-1),
             "zoom_in" | "zoom_out" | "zoom_reset" if self.mode.get() == Mode::Vertical => {
-                let w = self.vclamp.maximum_size() as f64;
+                // Zoom from the width actually shown; reset goes back to filling the window width.
+                let w = self.column_width();
                 let w = match a {
-                    "zoom_in" => w * 1.25,
-                    "zoom_out" => w / 1.25,
-                    _ => 900.0,
+                    "zoom_in" => (w * 1.25).clamp(200.0, 8000.0) as i32,
+                    "zoom_out" => (w / 1.25).clamp(200.0, 8000.0) as i32,
+                    _ => 0,
                 };
-                self.vclamp.set_maximum_size(w.clamp(200.0, 8000.0) as i32);
+                // Wider than the window means "fit width" again.
+                let w = if w as f64 >= self.vscroll.width() as f64 { 0 } else { w };
+                self.ctx.set_pref("md.reader.webtoon_width", &w.to_string());
+                self.vclamp.set_maximum_size(webtoon_cap(&self.ctx));
+                self.vclamp.set_tightening_threshold(webtoon_cap(&self.ctx));
                 self.relayout_vertical();
-                self.ctx.set_pref("md.reader.webtoon_width", &(w.clamp(200.0, 8000.0) as i32).to_string());
             }
             "zoom_in" => self.view.zoom_by(1.25),
             "zoom_out" => self.view.zoom_by(1.0 / 1.25),
@@ -899,10 +1024,14 @@ impl R {
                 let w = &self.ctx.window;
                 if w.is_fullscreen() { w.unfullscreen() } else { w.fullscreen() } // bars follow via the fullscreened notify
             }
+            "display_menu" => {
+                self.toolbar.set_reveal_top_bars(true);
+                self.display_btn.popup();
+            }
             "toggle_overlay" => {
-                let r = !self.toolbar.reveals_top_bars();
-                self.toolbar.set_reveal_top_bars(r);
-                self.toolbar.set_reveal_bottom_bars(r);
+                let hide = !self.bars_hidden.get();
+                self.ctx.set_pref(HIDE_BARS, if hide { "true" } else { "false" });
+                self.hide_bars(hide);
             }
             "exit" => {
                 if self.ctx.window.is_fullscreen() {
@@ -934,8 +1063,31 @@ pub fn debug_action(a: &str) {
         r.rtl.set(a == "rtl");
         return r.render(false);
     }
-    r.action(a);
-    eprintln!("debug: {a} -> page {} / {} shown {:?}", r.cur.get(), r.n(), r.shown(r.cur.get()));
+    // "drag:<dx>:<dy>": emit a full drag on the real gesture of the current mode (webtoon scroller or page view).
+    if let Some((dx, dy)) = a.strip_prefix("drag:").and_then(|v| v.split_once(':')).and_then(|(x, y)| Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?))) {
+        let target: gtk::Widget = if r.mode.get() == Mode::Vertical { r.vscroll.clone().upcast() } else { r.view.clone().upcast() };
+        let list = target.observe_controllers();
+        // Only our mouse gestures (the scroller's own drag gesture is touch-only).
+        for g in (0..list.n_items()).filter_map(|i| list.item(i).and_downcast::<gtk::GestureDrag>()).filter(|g| !g.is_touch_only()) {
+            g.emit_by_name::<()>("drag-begin", &[&100.0f64, &100.0f64]);
+            g.emit_by_name::<()>("drag-update", &[&(dx / 2.0), &(dy / 2.0)]);
+            g.emit_by_name::<()>("drag-update", &[&dx, &dy]);
+            g.emit_by_name::<()>("drag-end", &[&dx, &dy]);
+        }
+    }
+    // "key:<name>": emit key-pressed on the reader's real key controller (the same path a physical key takes).
+    if let Some(name) = a.strip_prefix("key:") {
+        if let Some(key) = gdk::Key::from_name(name) {
+            let list = r.toolbar.observe_controllers();
+            for c in (0..list.n_items()).filter_map(|i| list.item(i).and_downcast::<gtk::EventControllerKey>()) {
+                let _: bool = c.emit_by_name("key-pressed", &[&key, &0u32, &gdk::ModifierType::empty()]);
+            }
+        }
+    }
+    if !a.starts_with("drag:") && !a.starts_with("key:") {
+        r.action(a);
+    }
+    eprintln!("debug: {a} -> page {} / {} shown {:?} vscroll={:.0} pan={:?}", r.cur.get(), r.n(), r.shown(r.cur.get()), r.vscroll.vadjustment().value(), r.view.clamped_pan());
 }
 
 fn dropdown(items: &[&str], selected: usize) -> gtk::DropDown {
@@ -959,7 +1111,7 @@ pub fn open(ctx: &Ctx, o: Open) {
             // "auto" (the default): start single-page, switch to vertical if the first page is a tall strip.
             let mode = get("mode");
             let auto = mode.is_empty() || mode == "auto";
-            build(&ctx2, o, parse(&MODES, &mode, Mode::Single), auto, get("dir") != "ltr", parse(&FITS, &get("fit"), Fit::Page));
+            build(&ctx2, o, parse(&MODES, &mode, Mode::Single), auto, get("dir") != "ltr", parse(&FITS, &get("fit"), Fit::Width));
         },
     );
 }
@@ -973,7 +1125,8 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     paged.add_overlay(&spinner);
     paged.add_overlay(&error);
     let vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let vclamp = adw::Clamp::builder().child(&vbox).maximum_size(900).tightening_threshold(10000).build();
+    // Threshold = maximum: no gradual "tightening" below the cap, so pages use the full width up to it.
+    let vclamp = adw::Clamp::builder().child(&vbox).maximum_size(webtoon_cap(ctx)).tightening_threshold(webtoon_cap(ctx)).build();
     let vscroll = gtk::ScrolledWindow::builder().child(&vclamp).hscrollbar_policy(gtk::PolicyType::Never).focusable(true).build();
     let stack = gtk::Stack::new();
     stack.add_named(&paged, Some("paged"));
@@ -993,11 +1146,21 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     next_ch.add_css_class("flat");
     let full = gtk::Button::builder().icon_name("view-fullscreen-symbolic").tooltip_text("Fullscreen (F)").build();
     let auto_btn = gtk::ToggleButton::builder().icon_name("media-playback-start-symbolic").tooltip_text("Autoscroll (A; , and . change speed)").build();
+    let display = display_menu(ctx);
+    header.pack_end(&display.0);
     header.pack_end(&full);
     header.pack_end(&auto_btn);
-    header.pack_end(&dir_dd);
-    header.pack_end(&fit_dd);
-    header.pack_end(&mode_dd);
+    // Mode, scaling and direction live at the top of the display popover, so the header fits any window width.
+    if let Some(b) = display.0.popover().and_then(|p| p.child()).and_downcast::<gtk::Box>() {
+        for (w, label) in [(dir_dd.upcast_ref::<gtk::Widget>(), "Direction"), (fit_dd.upcast_ref(), "Scaling"), (mode_dd.upcast_ref(), "Reading mode")] {
+            let bx = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+            bx.append(&gtk::Label::builder().label(label).xalign(0.0).build());
+            bx.append(w);
+            // Webtoon mode hides scaling/direction (paged_controls); the label goes with it.
+            w.bind_property("visible", &bx, "visible").sync_create().build();
+            b.prepend(&bx);
+        }
+    }
     let scale = gtk::Scale::builder().orientation(gtk::Orientation::Horizontal).hexpand(true).draw_value(false).build();
     scale.set_increments(1.0, 5.0);
     let page_label = gtk::Label::builder().width_chars(10).build();
@@ -1018,8 +1181,10 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     bottom.append(&speed);
     bottom.append(&next_ch);
     let toolbar = adw::ToolbarView::builder().content(&stack).top_bar_style(adw::ToolbarStyle::Raised).build();
-    toolbar.add_top_bar(&header);
-    toolbar.add_bottom_bar(&bottom);
+    // Bars never set the reader's minimum width: in a very narrow tile they clip instead of keeping the page wide.
+    let unbound = |w: &gtk::Widget| gtk::ScrolledWindow::builder().child(w).hscrollbar_policy(gtk::PolicyType::External).vscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).build();
+    toolbar.add_top_bar(&unbound(header.upcast_ref()));
+    toolbar.add_bottom_bar(&unbound(bottom.upcast_ref()));
 
     let r = Rc::new(R {
         ctx: ctx.clone(),
@@ -1048,7 +1213,11 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
         scale: scale.clone(),
         page_label,
         toolbar: toolbar.clone(),
+        bars_hidden: Cell::new(false),
         syncing_scale: Cell::new(false),
+        half: Cell::new(0),
+        scroll_anim: Default::default(),
+        edges: Default::default(),
         segs: Default::default(),
         appending: Cell::new(false),
         end_marker: Default::default(),
@@ -1061,8 +1230,36 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
         auto_btn: auto_btn.clone(),
         speed: speed.clone(),
         paged_controls: vec![fit_dd.clone().upcast(), dir_dd.clone().upcast()],
+        display_btn: display.0.clone(),
     });
     view.set_fit(fit);
+    view.add_css_class("reader-page");
+    r.vbox.add_css_class("reader-page");
+    apply_display(ctx);
+    let w = Rc::downgrade(&r);
+    display.1.connect_clicked(move |_| { if let Some(r) = w.upgrade() { r.page_texture(|ctx, t| save_page(ctx, t)) } });
+    let w = Rc::downgrade(&r);
+    display.2.connect_clicked(move |_| {
+        if let Some(r) = w.upgrade() {
+            r.page_texture(|ctx, t| {
+                ctx.window.clipboard().set_texture(&t);
+                ctx.toast("Page copied");
+            })
+        }
+    });
+    for cb in &display.3 {
+        let w = Rc::downgrade(&r);
+        cb.connect_toggled(move |_| {
+            if let Some(r) = w.upgrade() {
+                // Re-decode with the new crop/rotate setting.
+                r.cache.borrow_mut().0.clear();
+                r.cache.borrow_mut().1.clear();
+                r.render(false);
+            }
+        });
+    }
+    // Komikku "Keep screen on" (default on).
+    let inhibit = (ctx.pref(KEEP_AWAKE, "true") == "true").then(|| ctx.window.application().map(|a| a.inhibit(Some(&ctx.window), gtk::ApplicationInhibitFlags::IDLE, Some("Reading")))).flatten();
     #[cfg(debug_assertions)]
     CURRENT.with_borrow_mut(|w| *w = Rc::downgrade(&r));
 
@@ -1115,17 +1312,64 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
         }
     });
     let w = Rc::downgrade(&r);
-    // Viewport width changed (window resize): recompute page heights.
-    vscroll.hadjustment().connect_page_size_notify(move |_| { if let Some(r) = w.upgrade() { if r.mode.get() == Mode::Vertical { r.relayout_vertical() } } });
+    // Viewport width changed (window resize, tiling, first allocation): recompute page heights so pages always
+    // span the column width. Checked per frame; the comparison is trivial and covers every resize path.
+    let last_w = Cell::new(0);
+    vscroll.add_tick_callback(move |_, _| {
+        let Some(r) = w.upgrade() else { return glib::ControlFlow::Break };
+        let cw = r.column_width() as i32;
+        if cw != last_w.get() {
+            last_w.set(cw);
+            if r.mode.get() == Mode::Vertical {
+                r.relayout_vertical();
+            }
+        }
+        glib::ControlFlow::Continue
+    });
     let w = Rc::downgrade(&r);
     vscroll.vadjustment().connect_value_changed(move |_| { if let Some(r) = w.upgrade() { r.on_vscroll() } });
     // Keep the bars hidden in fullscreen, shown otherwise.
     let w = Rc::downgrade(&r);
     let fs_handler = RefCell::new(Some(ctx.window.connect_fullscreened_notify(move |win| {
         let Some(r) = w.upgrade() else { return };
-        r.toolbar.set_reveal_top_bars(!win.is_fullscreen());
-        r.toolbar.set_reveal_bottom_bars(!win.is_fullscreen());
+        r.hide_bars(win.is_fullscreen() || r.ctx.pref(HIDE_BARS, "false") == "true");
     })));
+    r.hide_bars(ctx.window.is_fullscreen() || ctx.pref(HIDE_BARS, "false") == "true");
+    // Hidden bars slide back in over the page while the pointer is near the top or bottom edge.
+    let motion = gtk::EventControllerMotion::new();
+    let w = Rc::downgrade(&r);
+    motion.connect_motion(move |m, _, y| {
+        let Some(r) = w.upgrade() else { return };
+        if !r.bars_hidden.get() {
+            return;
+        }
+        let h = m.widget().map_or(0, |w| w.height()) as f64;
+        let near = y < EDGE || y > h - EDGE;
+        if near || !r.display_btn.is_active() {
+            r.toolbar.set_reveal_top_bars(near);
+            r.toolbar.set_reveal_bottom_bars(near);
+        }
+    });
+    let w = Rc::downgrade(&r);
+    motion.connect_leave(move |_| {
+        let Some(r) = w.upgrade() else { return };
+        if r.bars_hidden.get() && !r.display_btn.is_active() {
+            r.toolbar.set_reveal_top_bars(false);
+            r.toolbar.set_reveal_bottom_bars(false);
+        }
+    });
+    toolbar.add_controller(motion);
+    // Webtoon mode: a click (not a drag) in the middle third toggles the bars, like the paged tap zones.
+    let vclick = gtk::GestureClick::new();
+    let w = Rc::downgrade(&r);
+    vclick.connect_released(move |g, n, x, _| {
+        let Some(r) = w.upgrade() else { return };
+        let fx = x / g.widget().map_or(1, |w| w.width()).max(1) as f64;
+        if n == 1 && (0.33..0.67).contains(&fx) {
+            r.action("toggle_overlay");
+        }
+    });
+    vscroll.add_controller(vclick);
 
     // Keys (configurable via shortcuts.toml).
     let keys = gtk::EventControllerKey::new();
@@ -1149,12 +1393,33 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     click.connect_released(move |g, n, x, _| {
         let Some(r) = w.upgrade() else { return };
         let width = g.widget().map_or(1, |w| w.width()) as f64;
-        match (n, x / width) {
-            (2, _) => r.action("fullscreen"),
-            (_, f) if f < 0.33 => r.action("left"),
-            (_, f) if f > 0.67 => r.action("right"),
-            _ => r.action("toggle_overlay"),
+        let height = g.widget().map_or(1, |w| w.height()) as f64;
+        let (fx, fy) = (x / width, g.point(None).map_or(0.5, |p| p.1) / height);
+        if n == 2 {
+            r.action("fullscreen");
+            return;
+        }
+        // Komikku tap-zone layouts.
+        let zone = match r.ctx.pref(TAP_ZONES, "sides").as_str() {
+            "disabled" => "menu",
+            // Kindle: left strip = previous, the rest = next, top band = menu.
+            "kindle" if fy < 0.2 => "menu",
+            "kindle" => if fx < 0.33 { "prev" } else { "next" },
+            // Edge: narrow side strips turn pages.
+            "edge" => if fx < 0.15 { "left" } else if fx > 0.85 { "right" } else { "menu" },
+            // L-shape: top/left = previous, bottom/right = next, centre = menu.
+            "lshape" if (0.33..0.67).contains(&fx) && (0.33..0.67).contains(&fy) => "menu",
+            "lshape" => if fy < 0.33 || (fy < 0.67 && fx < 0.33) { "prev" } else { "next" },
+            _ => if fx < 0.33 { "left" } else if fx > 0.67 { "right" } else { "menu" },
         };
+        let invert = r.ctx.pref(TAP_INVERT, "false") == "true";
+        r.action(match (zone, invert) {
+            ("menu", _) => "toggle_overlay",
+            ("left", false) | ("right", true) => "left",
+            ("left", true) | ("right", false) => "right",
+            ("prev", false) | ("next", true) => "prev",
+            _ => "next",
+        });
     });
     view.add_controller(click);
     // Drag to pan, wheel to scroll / turn pages.
@@ -1163,11 +1428,35 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     let (v, st) = (view.clone(), start.clone());
     drag.connect_drag_begin(move |_, _, _| st.set(v.clamped_pan()));
     let v = view.clone();
+    let st2 = start.clone();
     drag.connect_drag_update(move |_, dx, dy| {
-        let (x, y) = start.get();
+        let (x, y) = st2.get();
         v.set_pan(x - dx, y - dy);
     });
+    // A horizontal swipe turns the page when it fits horizontally (nothing to pan).
+    let w = Rc::downgrade(&r);
+    drag.connect_drag_end(move |_, dx, dy| {
+        let Some(r) = w.upgrade() else { return };
+        let (x, y) = start.get();
+        r.view.set_pan(x - dx, y - dy);
+        if dx.abs() > 60.0 && dx.abs() > dy.abs() * 1.5 && r.view.overflow().0 < 1.0 {
+            r.action(if dx < 0.0 { "right" } else { "left" });
+        }
+    });
     view.add_controller(drag);
+    // Webtoon mode: drag with the mouse to scroll through the chapter.
+    let vdrag = gtk::GestureDrag::new();
+    vdrag.set_button(gtk::gdk::BUTTON_PRIMARY);
+    let vstart = Rc::new(Cell::new(0.0));
+    let (vs, st) = (vscroll.clone(), vstart.clone());
+    vdrag.connect_drag_begin(move |_, _, _| st.set(vs.vadjustment().value()));
+    let (vs, st) = (vscroll.clone(), vstart.clone());
+    vdrag.connect_drag_update(move |_, _, dy| vs.vadjustment().set_value(st.get() - dy));
+    // The last motion can arrive coalesced with the release, so drag-end carries the final offset.
+    let vs = vscroll.clone();
+    vdrag.connect_drag_end(move |_, _, dy| vs.vadjustment().set_value(vstart.get() - dy));
+    vscroll.add_controller(vdrag);
+    vscroll.set_cursor_from_name(Some("grab"));
     let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE);
     let w = Rc::downgrade(&r);
     wheel.connect_scroll(move |_, _, dy| {
@@ -1178,11 +1467,32 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
         glib::Propagation::Stop
     });
     view.add_controller(wheel);
-    let page = adw::NavigationPage::builder().tag("reader").title("Reader").child(&toolbar).build();
+    // Narrow tiles: shorter chapter buttons so the bottom bar fits.
+    let (pc, nc) = (prev_ch.clone(), next_ch.clone());
+    let bin = crate::narrow_bin(&toolbar, 560.0, move |bp| {
+        bp.add_setter(&pc, "label", Some(&"‹ Ch.".to_value()));
+        bp.add_setter(&nc, "label", Some(&"Ch. ›".to_value()));
+    });
+    let page = adw::NavigationPage::builder().tag("reader").title("Reader").child(&bin).build();
     // The page owns the reader; leaving saves progress.
     let strong = r.clone();
+    let inhibit = Cell::new(inhibit);
     page.connect_hidden(move |_| {
         strong.save_now();
+        // KOReader sync: push where we stopped (after save_now's update has been queued).
+        let ch = { let o = strong.o.borrow(); o.chapters.get(strong.seg_of(strong.cur.get()).chapter).map(|c| c.id) };
+        if let (Some(id), false) = (ch, strong.ctx.pref(crate::INCOGNITO, "false") == "true") {
+            strong.ctx.run(move |c| {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                if c.gql("{koSyncStatus{isLoggedIn}}", json!({}))?["koSyncStatus"]["isLoggedIn"] == true {
+                    let _ = c.gql("mutation($i:Int!){pushKoSyncProgress(input:{chapterId:$i}){clientMutationId}}", json!({"i": id}));
+                }
+                Ok(())
+            }, |_| ());
+        }
+        if let (Some(cookie), Some(app)) = (inhibit.take(), strong.ctx.window.application()) {
+            app.uninhibit(cookie);
+        }
         if let Some(id) = fs_handler.borrow_mut().take() {
             strong.ctx.window.disconnect(id);
         }
@@ -1194,4 +1504,283 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     page.connect_shown(move |_| { if let Some(r) = w.upgrade() { r.view.grab_focus(); } });
     ctx.nav.push(&page);
     r.load_chapter(false);
+}
+
+const KEEP_AWAKE: &str = "md.reader.keep_awake";
+
+/// Webtoon column cap: `md.reader.webtoon_width`, where 0 (the default) fills the window width.
+fn webtoon_cap(ctx: &Ctx) -> i32 {
+    match ctx.pref_n("md.reader.webtoon_width", 0) {
+        0 => 100_000,
+        w => w as i32,
+    }
+}
+const CROP: &str = "md.reader.crop";
+const SPLIT: &str = "md.reader.split_wide";
+
+/// Left or right half of a page.
+fn split_half(t: &gdk::Texture, right: bool) -> gdk::Texture {
+    let mut d = gdk::TextureDownloader::new(t);
+    d.set_format(gdk::MemoryFormat::R8g8b8a8);
+    let (bytes, stride) = d.download_bytes();
+    let (w, h) = (t.width() as usize, t.height() as usize);
+    let (x0, hw) = if right { (w / 2, w - w / 2) } else { (0, w / 2) };
+    let mut out = Vec::with_capacity(hw * h * 4);
+    for y in 0..h {
+        out.extend_from_slice(&bytes[y * stride + x0 * 4..y * stride + (x0 + hw) * 4]);
+    }
+    gdk::MemoryTexture::new(hw as i32, h as i32, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(out), hw * 4).upcast()
+}
+pub const TAP_ZONES: &str = "md.reader.tap_zones";
+const HIDE_BARS: &str = "md.reader.hide_bars";
+/// Distance from the top/bottom edge that brings hidden bars back (taller than either bar, so they stay while used).
+const EDGE: f64 = 72.0;
+pub const TAP_INVERT: &str = "md.reader.tap_invert";
+pub const ANIMATE: &str = "md.reader.animate";
+const ROTATE_WIDE: &str = "md.reader.rotate_wide";
+
+/// Margin to crop from an RGBA buffer: rows/columns at the edges that are (almost) all the corner colour, when that
+/// colour is near white or near black. None if there's nothing to crop or the result would lose over half the page.
+fn crop_box(px: &[u8], w: usize, h: usize, stride: usize) -> Option<(usize, usize, usize, usize)> {
+    let at = |x: usize, y: usize| &px[y * stride + x * 4..y * stride + x * 4 + 3];
+    let bg = at(0, 0).to_vec();
+    let lum = bg.iter().map(|&v| v as u32).sum::<u32>() / 3;
+    if lum > 40 && lum < 215 {
+        return None;
+    }
+    let near = |p: &[u8]| p.iter().zip(&bg).all(|(a, b)| a.abs_diff(*b) < 40);
+    // A line is blank when ≥ 99% of its pixels match the background (tolerates scan specks).
+    let row = |y: usize| (0..w).filter(|&x| !near(at(x, y))).count() * 100 <= w;
+    let col = |x: usize, y0: usize, y1: usize| (y0..y1).filter(|&y| !near(at(x, y))).count() * 100 <= (y1 - y0).max(1);
+    let top = (0..h).find(|&y| !row(y))?;
+    let bottom = (0..h).rev().find(|&y| !row(y))? + 1;
+    let left = (0..w).find(|&x| !col(x, top, bottom))?;
+    let right = (0..w).rev().find(|&x| !col(x, top, bottom))? + 1;
+    let (cw, ch) = (right - left, bottom - top);
+    (cw * 2 >= w && ch * 2 >= h && (cw < w || ch < h)).then_some((left, top, cw, ch))
+}
+
+/// Crop borders and/or rotate a landscape page 90° clockwise, on the CPU (runs on the worker thread).
+fn process(t: gdk::Texture, crop: bool, rotate: bool) -> gdk::Texture {
+    let wide = t.width() > t.height();
+    if !crop && !(rotate && wide) {
+        return t;
+    }
+    let mut d = gdk::TextureDownloader::new(&t);
+    d.set_format(gdk::MemoryFormat::R8g8b8a8);
+    let (bytes, stride) = d.download_bytes();
+    let (w, h) = (t.width() as usize, t.height() as usize);
+    let (x0, y0, cw, ch) = if crop { crop_box(&bytes, w, h, stride).unwrap_or((0, 0, w, h)) } else { (0, 0, w, h) };
+    let mut out;
+    let (ow, oh) = if rotate && cw > ch {
+        // Clockwise: output (x, y) = input (x0 + y, y0 + ch - 1 - x).
+        out = vec![0u8; cw * ch * 4];
+        for y in 0..cw {
+            for x in 0..ch {
+                let s = (y0 + ch - 1 - x) * stride + (x0 + y) * 4;
+                out[(y * ch + x) * 4..][..4].copy_from_slice(&bytes[s..s + 4]);
+            }
+        }
+        (ch, cw)
+    } else {
+        if (x0, y0, cw, ch) == (0, 0, w, h) {
+            return t;
+        }
+        out = Vec::with_capacity(cw * ch * 4);
+        for y in y0..y0 + ch {
+            out.extend_from_slice(&bytes[y * stride + x0 * 4..y * stride + (x0 + cw) * 4]);
+        }
+        (cw, ch)
+    };
+    gdk::MemoryTexture::new(ow as i32, oh as i32, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(out), ow * 4).upcast()
+}
+const FILTERS: [(&str, &str, f64, f64, f64); 4] = [
+    // key, label, min, max, default (percent)
+    ("md.reader.brightness", "Brightness", 20.0, 150.0, 100.0),
+    ("md.reader.grayscale", "Grayscale", 0.0, 100.0, 0.0),
+    ("md.reader.sepia", "Sepia", 0.0, 100.0, 0.0),
+    ("md.reader.invert", "Invert", 0.0, 100.0, 0.0),
+];
+const BACKGROUNDS: [(&str, &str); 5] = [("theme", "Theme"), ("auto", "Smart (page edge colour)"), ("black", "Black"), ("gray", "Gray"), ("white", "White")];
+
+/// Most saturated of a coarse grid of samples, falling back to the average (cover accent colour).
+pub fn accent_color(t: &gdk::Texture) -> [u8; 3] {
+    let mut d = gdk::TextureDownloader::new(t);
+    d.set_format(gdk::MemoryFormat::R8g8b8a8);
+    let (b, stride) = d.download_bytes();
+    let (w, h) = (t.width() as usize, t.height() as usize);
+    let mut best = ([0u8; 3], 0i32);
+    let (mut sum, mut n) = ([0u64; 3], 0u64);
+    for y in (0..h).step_by((h / 24).max(1)) {
+        for x in (0..w).step_by((w / 24).max(1)) {
+            let p = &b[y * stride + x * 4..][..3];
+            let sat = *p.iter().max().unwrap() as i32 - *p.iter().min().unwrap() as i32;
+            if sat > best.1 {
+                best = ([p[0], p[1], p[2]], sat);
+            }
+            for k in 0..3 {
+                sum[k] += p[k] as u64;
+            }
+            n += 1;
+        }
+    }
+    if best.1 > 60 { best.0 } else { sum.map(|v| (v / n.max(1)) as u8) }
+}
+
+/// Average colour of a page's outermost pixels (SY smart background).
+fn edge_color(t: &gdk::Texture) -> [u8; 3] {
+    let mut d = gdk::TextureDownloader::new(t);
+    d.set_format(gdk::MemoryFormat::R8g8b8a8);
+    let (b, stride) = d.download_bytes();
+    let (w, h) = (t.width() as usize, t.height() as usize);
+    let (mut sum, mut n) = ([0u64; 3], 0u64);
+    let mut add = |x: usize, y: usize| {
+        let p = &b[y * stride + x * 4..];
+        for k in 0..3 {
+            sum[k] += p[k] as u64;
+        }
+        n += 1;
+    };
+    for x in (0..w).step_by((w / 64).max(1)) {
+        add(x, 0);
+        add(x, h - 1);
+    }
+    for y in (0..h).step_by((h / 64).max(1)) {
+        add(0, y);
+        add(w - 1, y);
+    }
+    sum.map(|v| (v / n.max(1)) as u8)
+}
+
+thread_local! {
+    static SMART_BG: gtk::CssProvider = {
+        let p = gtk::CssProvider::new();
+        if let Some(d) = gdk::Display::default() {
+            gtk::style_context_add_provider_for_display(&d, &p, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3);
+        }
+        p
+    };
+    static DISPLAY_CSS: gtk::CssProvider = {
+        let p = gtk::CssProvider::new();
+        if let Some(d) = gdk::Display::default() {
+            gtk::style_context_add_provider_for_display(&d, &p, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2);
+        }
+        p
+    };
+}
+
+/// Komikku color filter / grayscale / invert / background, as CSS on the page widgets.
+fn apply_display(ctx: &Ctx) {
+    let v = |k: &str, d: f64| ctx.pref(k, "").parse::<f64>().unwrap_or(d) / 100.0;
+    let f = FILTERS.map(|(k, _, _, _, d)| v(k, d));
+    let bg = match ctx.pref("md.reader.background", "theme").as_str() {
+        "black" => "background: #000;",
+        "gray" => "background: #3a3a3a;",
+        "white" => "background: #fff;",
+        _ => "",
+    };
+    let css = format!(".reader {{ {bg} }} .reader-page {{ filter: brightness({}) grayscale({}) sepia({}) invert({}); }}", f[0], f[1], f[2], f[3]);
+    DISPLAY_CSS.with(|p| p.load_from_string(&css));
+    if ctx.pref("md.reader.background", "theme") != "auto" {
+        SMART_BG.with(|p| p.load_from_string(""));
+    }
+}
+
+/// Header popover: display filters, keep-awake, save/copy page. Returns (button, save, copy).
+fn display_menu(ctx: &Ctx) -> (gtk::MenuButton, gtk::Button, gtk::Button, Vec<gtk::CheckButton>) {
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(6).margin_end(6).margin_top(6).margin_bottom(6).width_request(260).build();
+    for (key, label, min, max, def) in FILTERS {
+        b.append(&gtk::Label::builder().label(label).xalign(0.0).build());
+        let s = gtk::Scale::with_range(gtk::Orientation::Horizontal, min, max, 5.0);
+        s.set_value(ctx.pref(key, "").parse().unwrap_or(def));
+        s.add_mark(def, gtk::PositionType::Bottom, None);
+        let c = ctx.clone();
+        s.connect_value_changed(move |s| {
+            c.set_pref(key, &(s.value() as i64).to_string());
+            apply_display(&c);
+        });
+        b.append(&s);
+    }
+    b.append(&gtk::Label::builder().label("Background").xalign(0.0).build());
+    let bg = dropdown(&BACKGROUNDS.map(|x| x.1), BACKGROUNDS.iter().position(|x| x.0 == ctx.pref("md.reader.background", "theme")).unwrap_or(0));
+    let c = ctx.clone();
+    bg.connect_selected_notify(move |d| {
+        c.set_pref("md.reader.background", BACKGROUNDS[d.selected() as usize].0);
+        apply_display(&c);
+    });
+    b.append(&bg);
+    let awake = gtk::CheckButton::builder().label("Keep screen on (next chapter opened)").active(ctx.pref(KEEP_AWAKE, "true") == "true").build();
+    let c = ctx.clone();
+    awake.connect_toggled(move |a| c.set_pref(KEEP_AWAKE, if a.is_active() { "true" } else { "false" }));
+    b.append(&awake);
+    let mut toggles = vec![];
+    for (key, label) in [(CROP, "Crop borders"), (ROTATE_WIDE, "Rotate wide pages"), (SPLIT, "Split wide pages (single page)")] {
+        let cb = gtk::CheckButton::builder().label(label).active(ctx.pref(key, "false") == "true").build();
+        let c = ctx.clone();
+        cb.connect_toggled(move |cb| c.set_pref(key, if cb.is_active() { "true" } else { "false" }));
+        b.append(&cb);
+        toggles.push(cb);
+    }
+    let reset = gtk::Button::builder().label("Reset filters").build();
+    b.append(&reset);
+    let row = gtk::Box::builder().spacing(6).homogeneous(true).build();
+    let save = gtk::Button::builder().label("Save page…").build();
+    let copy = gtk::Button::builder().label("Copy page").build();
+    row.append(&save);
+    row.append(&copy);
+    b.append(&row);
+    let pop = gtk::Popover::builder().child(&b).build();
+    let (c, bb) = (ctx.clone(), b.clone());
+    reset.connect_clicked(move |_| {
+        // Scales are the 2nd, 4th… children; resetting them writes the prefs through their handlers.
+        let mut w = bb.first_child();
+        let mut i = 0;
+        while let Some(x) = w {
+            if let Some(s) = x.downcast_ref::<gtk::Scale>() {
+                s.set_value(FILTERS[i].4);
+                i += 1;
+            }
+            w = x.next_sibling();
+        }
+        apply_display(&c);
+    });
+    let (p1, p2) = (pop.clone(), pop.clone());
+    save.connect_clicked(move |_| p1.popdown());
+    copy.connect_clicked(move |_| p2.popdown());
+    (gtk::MenuButton::builder().icon_name("display-brightness-symbolic").tooltip_text("Display and page actions").popover(&pop).build(), save, copy, toggles)
+}
+
+fn save_page(ctx: &Ctx, t: gdk::Texture) {
+    let dlg = gtk::FileDialog::builder().initial_name("page.png").build();
+    let c = ctx.clone();
+    dlg.save(Some(&ctx.window), gtk::gio::Cancellable::NONE, move |r| {
+        if let Some(p) = r.ok().and_then(|f| f.path()) {
+            match t.save_to_png(&p) {
+                Ok(()) => c.toast(format!("Saved {}", p.display())),
+                Err(e) => c.toast(format!("Save failed: {e}")),
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod crop_tests {
+    #[test]
+    fn crops_white_margins_only() {
+        // 10x10 white page with black content at x 2..8, y 2..8.
+        let (w, h) = (10, 10);
+        let mut px = vec![255u8; w * h * 4];
+        for y in 2..8 {
+            for x in 2..8 {
+                px[(y * w + x) * 4..][..3].copy_from_slice(&[0, 0, 0]);
+            }
+        }
+        assert_eq!(super::crop_box(&px, w, h, w * 4), Some((2, 2, 6, 6)));
+        // Mid-grey background: never crop.
+        let grey = vec![128u8; w * h * 4];
+        assert_eq!(super::crop_box(&grey, w, h, w * 4), None);
+        // Content to the edges: nothing to crop.
+        let full = vec![0u8; w * h * 4];
+        assert_eq!(super::crop_box(&full, w, h, w * 4), None);
+    }
 }

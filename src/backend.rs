@@ -13,6 +13,8 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 pub struct Client {
     port: String,
     agent: ureq::Agent,
+    /// "Basic …" header when the backend's authMode is BASIC_AUTH (shared by every clone).
+    auth: std::sync::Arc<std::sync::RwLock<Option<String>>>,
 }
 
 fn arr(v: Value) -> Vec<Value> {
@@ -26,7 +28,18 @@ impl Client {
     pub fn new(port: &str) -> Self {
         // WebView-backed sources (e.g. Comix) can take ~2 min for one chapter-list fetch; 120 s cut them off.
         let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(300))).build().into();
-        Client { port: port.to_string(), agent }
+        Client { port: port.to_string(), agent, auth: Default::default() }
+    }
+
+    pub fn set_auth(&self, user_pass: Option<(&str, &str)>) {
+        *self.auth.write().unwrap() = user_pass.map(|(u, p)| format!("Basic {}", gtk::glib::base64_encode(format!("{u}:{p}").as_bytes())));
+    }
+
+    fn authed<B>(&self, req: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
+        match self.auth.read().unwrap().as_deref() {
+            Some(h) => req.header("Authorization", h),
+            None => req,
+        }
     }
 
     fn base(&self) -> String {
@@ -35,8 +48,7 @@ impl Client {
 
     pub fn gql(&self, query: &str, variables: Value) -> Result<Value> {
         let mut v: Value = self
-            .agent
-            .post(format!("{}/api/graphql", self.base()))
+            .authed(self.agent.post(format!("{}/api/graphql", self.base())))
             .send_json(json!({ "query": query, "variables": variables }))?
             .body_mut()
             .read_json()?;
@@ -60,8 +72,7 @@ impl Client {
         body.extend(file);
         body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
         let mut v: Value = self
-            .agent
-            .post(format!("{}/api/graphql", self.base()))
+            .authed(self.agent.post(format!("{}/api/graphql", self.base())))
             .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
             .send(&body[..])?
             .body_mut()
@@ -75,7 +86,10 @@ impl Client {
     /// Page/thumbnail bytes; backend serves relative paths, extensions may hand back absolute URLs.
     pub fn bytes(&self, path: &str) -> Result<Vec<u8>> {
         let url = if path.starts_with('/') { format!("{}{path}", self.base()) } else { path.to_string() };
-        Ok(self.agent.get(url).call()?.body_mut().with_config().limit(64 << 20).read_to_vec()?)
+        // Only our own backend gets the credentials, never an extension's absolute URL.
+        let req = self.agent.get(&url);
+        let req = if path.starts_with('/') { self.authed(req) } else { req };
+        Ok(req.call()?.body_mut().with_config().limit(64 << 20).read_to_vec()?)
     }
 
     pub fn ready(&self) -> bool {
@@ -259,7 +273,7 @@ mod tests {
     #[ignore]
     fn starts_answers_and_stops() {
         let c = Client::new("4599");
-        let b = Backend::start(&c, &crate::config::Config { port: "4599".into(), remote_access: false, jvm_max_heap: None }).unwrap();
+        let b = Backend::start(&c, &crate::config::Config { port: "4599".into(), remote_access: false, jvm_max_heap: None, auth: None }).unwrap();
         assert!(b.child.is_some(), "port 4599 already had a backend");
         assert!(!c.sources().unwrap().is_empty());
         drop(b);

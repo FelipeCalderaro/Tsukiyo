@@ -127,3 +127,23 @@ spinner { color: @plate_cyan; }
 
 /* ---- reader: the page is the hero */
 .reader { background: @paper_0; }
+
+/* ---- selection, chips, active filters */
+/* picked card (Browse/Library selection mode): plate-cyan frame, like focus */
+.picked overlay.card, overlay.card.picked { outline: 3px solid @plate_cyan; outline-offset: 2px; }
+.picked label { color: @plate_cyan; }
+/* saved-search chip: compact mono tag-like button */
+button.chip { font-family: "IBM Plex Mono", monospace; font-size: 11px; font-weight: 500; letter-spacing: 0.04em; min-height: 24px; padding: 0 8px; }
+/* a control whose filter is in effect: cyan rule (selection colour), never proof red */
+button.accent { border-color: @plate_cyan; box-shadow: inset 0 0 0 1px @plate_cyan; }
+/* stack switcher = Segmented, same as the view switcher */
+stackswitcher button { font-family: "IBM Plex Mono", monospace; font-size: 11px; font-weight: 500; letter-spacing: 0.04em; }
+/* "continue reading" stamp on library covers */
+button.continue { min-height: 24px; min-width: 24px; padding: 0 6px; background: @ink; color: @on_ink; border-color: @ink; }
+
+
+/* details: tag line and collapsed description */
+label.tags { font-family: "IBM Plex Mono", monospace; font-size: 0.85em; color: @ink_2; }
+label.tags link { color: @ink; text-decoration: none; }
+label.description { color: @ink_2; }
+button.small-link { min-height: 0; padding: 0 4px; font-size: 0.85em; }

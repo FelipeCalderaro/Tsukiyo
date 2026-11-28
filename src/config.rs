@@ -28,6 +28,8 @@ pub struct Config {
     pub remote_access: bool,
     /// Passed to the JVM as -Xmx, e.g. "1g".
     pub jvm_max_heap: Option<String>,
+    /// Backend basic-auth credentials (auth_user / auth_password), sent when the backend requires them.
+    pub auth: Option<(String, String)>,
 }
 
 impl Config {
@@ -37,15 +39,35 @@ impl Config {
             port: m.get("port").cloned().unwrap_or_else(|| "4567".into()),
             remote_access: m.get("remote_access").is_some_and(|v| v == "true"),
             jvm_max_heap: m.get("jvm_max_heap").cloned(),
+            auth: m.get("auth_user").filter(|u| !u.is_empty()).map(|u| (u.clone(), m.get("auth_password").cloned().unwrap_or_default())),
         }
     }
+}
+
+/// Set (or with None, remove) `key = "value"` lines in config.toml, keeping everything else. The file holds a
+/// password once auth is on, so it's written owner-only.
+pub fn set(pairs: &[(&str, Option<&str>)]) -> std::io::Result<()> {
+    let path = dir().join("config.toml");
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<String> = text.lines().filter(|l| !pairs.iter().any(|(k, _)| l.split_once('=').is_some_and(|(a, _)| a.trim() == *k))).map(String::from).collect();
+    for (k, v) in pairs {
+        if let Some(v) = v {
+            lines.push(format!("{k} = \"{}\"", v.replace('"', "")));
+        }
+    }
+    std::fs::create_dir_all(dir())?;
+    std::fs::write(&path, lines.join("\n") + "\n")?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
 }
 
 pub const ACTIONS: &[(&str, &str)] = &[
     ("right", "Right"),
     ("left", "Left"),
-    ("next", "space Page_Down Down"),
-    ("prev", "BackSpace Page_Up Up"),
+    ("next", "space Page_Down"),
+    ("prev", "BackSpace Page_Up"),
+    ("scroll_down", "Down j"),
+    ("scroll_up", "Up k"),
     ("first", "Home"),
     ("last", "End"),
     ("fullscreen", "f F11"),
@@ -61,6 +83,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("autoscroll", "a"),
     ("autoscroll_faster", "period"),
     ("autoscroll_slower", "comma"),
+    ("display_menu", "c"),
 ];
 
 /// Key name -> action. Defaults from ACTIONS, overridden per action by shortcuts.toml (`next = space Page_Down`).
@@ -97,6 +120,17 @@ impl Keymap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_reader_keys() {
+        let k = Keymap::from(&HashMap::new());
+        assert_eq!(k.action(gdk::Key::Down), Some("scroll_down"));
+        assert_eq!(k.action(gdk::Key::Up), Some("scroll_up"));
+        assert_eq!(k.action(gdk::Key::j), Some("scroll_down"));
+        assert_eq!(k.action(gdk::Key::space), Some("next"));
+        assert_eq!(k.action(gdk::Key::Right), Some("right"));
+        assert_eq!(k.action(gdk::Key::c), Some("display_menu"));
+    }
 
     #[test]
     fn parses_and_overrides() {
