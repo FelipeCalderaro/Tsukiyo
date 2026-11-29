@@ -1,6 +1,6 @@
 //! Library (SPEC §8.1, §8.2, §14.2) and opening local files.
 use crate::reader::{self, Open};
-use crate::{Ctx, arr, card, details, ebook, flowbox, row, s, scrolled};
+use crate::{Ctx, arr, details, ebook, flowbox, row, s, scrolled};
 use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 const Q: &str = "{mangas(condition:{inLibrary:true}){nodes{id title thumbnailUrl unreadCount downloadCount bookmarkCount inLibraryAt genre author artist status
   lastFetchedAt chaptersLastFetchedAt chapters{totalCount} latestUploadedChapter{uploadDate} latestFetchedChapter{fetchedAt}
-  source{id displayName lang contentWarning} categories{nodes{id}} meta{key value} latestReadChapter{name lastReadAt} firstUnreadChapter{id name} trackRecords{totalCount}}}
+  source{id displayName lang contentWarning} categories{nodes{id}} meta{key value} latestReadChapter{name chapterNumber lastReadAt} firstUnreadChapter{id name} trackRecords{totalCount}}}
   categories{nodes{id name order}}}";
 
 /// Library filter dropdown (Komikku library filters).
@@ -96,7 +96,7 @@ struct State {
 }
 
 pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
-    let search = gtk::SearchEntry::builder().placeholder_text("Search library").tooltip_text("Title, author, artist, genre or source · -word excludes · \"exact phrase\"").hexpand(true).width_chars(12).build();
+    let search = gtk::SearchEntry::builder().placeholder_text("Search library   Ctrl F").tooltip_text("Title, author, artist, genre or source · -word excludes · \"exact phrase\"").hexpand(true).width_chars(12).build();
     let category = gtk::DropDown::from_strings(&["All categories"]);
     let sort = gtk::DropDown::from_strings(&["Title", "Unread", "Recently added", "Recently read", "Total chapters", "Latest chapter", "Last update check", "Chapter fetch date", "Random", "Custom (drag covers)"]);
     sort.set_selected(ctx.pref_n("md.library.sort", 0) as u32);
@@ -106,6 +106,13 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     let filter = gtk::DropDown::from_strings(&FILTERS);
     filter.set_tooltip_text(Some("Show only…"));
     let list_view = gtk::ToggleButton::builder().icon_name("view-list-symbolic").tooltip_text("List view").active(ctx.pref("md.library.view", "grid") == "list").build();
+    // Quiet Atelier segmented Grid / List control: the grid button is grouped with list_view, which keeps the logic.
+    let grid_view = gtk::ToggleButton::builder().icon_name("view-grid-symbolic").tooltip_text("Grid view").active(!list_view.is_active()).build();
+    list_view.set_group(Some(&grid_view));
+    let view_seg = gtk::Box::builder().css_classes(["segmented"]).valign(gtk::Align::Center).build();
+    view_seg.update_property(&[gtk::accessible::Property::Label("Library view")]);
+    view_seg.append(&grid_view);
+    view_seg.append(&list_view);
     let select = gtk::ToggleButton::builder().icon_name("selection-mode-symbolic").tooltip_text("Select series for bulk actions").build();
     select.update_property(&[gtk::accessible::Property::Label("Select series")]);
     let update = gtk::Button::builder().icon_name("view-refresh-symbolic").tooltip_text("Check for new chapters (progress in Updates)").build();
@@ -124,7 +131,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     more.set_menu_model(Some(&menu));
 
     // Two rows: search + view actions, then the filters.
-    let bar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(12).margin_end(12).margin_top(6).build();
+    let bar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(24).margin_end(24).margin_top(16).build();
     // One toolbar row: search, category, then filters and sorting tucked into a popover (labelled with how many
     // filters are active) instead of a second row of dropdowns.
     let pop_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(6).margin_end(6).margin_top(6).margin_bottom(6).build();
@@ -143,14 +150,20 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     let row1 = gtk::Box::builder().spacing(6).build();
     let controls = crate::wrap_bar(6);
     category.set_hexpand(true);
-    let icons = crate::icon_group(&[select.upcast_ref(), list_view.upcast_ref(), update.upcast_ref(), more.upcast_ref()]);
-    for w in [category.upcast_ref::<gtk::Widget>(), filters_btn.upcast_ref(), icons.upcast_ref()] {
+    let icons = crate::icon_group(&[select.upcast_ref(), update.upcast_ref(), more.upcast_ref()]);
+    for w in [category.upcast_ref::<gtk::Widget>(), filters_btn.upcast_ref(), view_seg.upcast_ref(), icons.upcast_ref()] {
         controls.append(w);
     }
     category.set_hexpand(false);
     row1.append(&search);
     row1.append(&controls);
     bar.append(&row1);
+    // Quiet Atelier category chips with counts; they drive the (hidden) category dropdown, which keeps the logic.
+    category.set_visible(false);
+    let chips = crate::wrap_bar(6);
+    chips.set_margin_top(6);
+    chips.set_visible(false);
+    bar.append(&chips);
     let bp = crate::narrow();
     bp.add_setter(&row1, "orientation", Some(&gtk::Orientation::Vertical.to_value()));
     let fb = filters_btn.clone();
@@ -167,7 +180,22 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     grid.set_max_children_per_line(match ctx.pref_n("md.library.columns", 0) { 0 => 40, n => n as u32 });
     let list = crate::boxed_list();
     let views = gtk::Stack::new();
-    views.add_named(&scrolled(&grid), Some("grid"));
+    // Quiet Atelier: "Continue reading" cards sit above the cover grid (most recently read series with a next chapter).
+    let cont_list = gtk::FlowBox::builder().homogeneous(true).min_children_per_line(1).max_children_per_line(2).selection_mode(gtk::SelectionMode::None).column_spacing(16).row_spacing(16).build();
+    let cont = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_top(24).margin_start(24).margin_end(24).visible(false).build();
+    let cont_head = gtk::Label::builder().label("Continue reading").xalign(0.0).build();
+    cont_head.add_css_class("eyebrow");
+    cont.append(&cont_head);
+    cont.append(&cont_list);
+    let grid_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    grid_page.append(&cont);
+    grid_page.append(&grid);
+    views.add_named(&scrolled(&grid_page), Some("grid"));
+    // Page margin: 24 on desktop, 16 below the narrow breakpoint (Quiet Atelier spacing).
+    for w in [bar.upcast_ref::<gtk::Widget>(), cont.upcast_ref()] {
+        bp.add_setter(w, "margin-start", Some(&16.to_value()));
+        bp.add_setter(w, "margin-end", Some(&16.to_value()));
+    }
     views.add_named(&scrolled(&crate::column(&list)), Some("list"));
     let empty = adw::StatusPage::builder().icon_name("view-grid-symbolic").title("Your library is empty").description("Add manga from Browse, or open a local file.").build();
     views.add_named(&empty, Some("empty"));
@@ -251,6 +279,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     let render: Rc<dyn Fn()> = {
         let (ctx, state, grid, list, views, reload, empty, picked, shown, select, sel_label) = (ctx.clone(), state.clone(), grid.clone(), list.clone(), views.clone(), reload.clone(), empty.clone(), picked.clone(), shown.clone(), select.clone(), sel_label.clone());
         let (search, category, sort, source, lang, filter, list_view, desc) = (search.clone(), category.clone(), sort.clone(), source.clone(), lang.clone(), filter.clone(), list_view.clone(), desc.clone());
+        let (cont, cont_list) = (cont.clone(), cont_list.clone());
         let seed = Rc::new(std::collections::hash_map::RandomState::new());
         Rc::new(move || {
             let st = state.borrow();
@@ -322,6 +351,15 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
             grid.remove_all();
             list.remove_all();
             let as_list = list_view.is_active();
+            // Continue reading: up to two series read most recently that still have a next chapter.
+            cont_list.remove_all();
+            let mut recent: Vec<&Value> = st.data["mangas"]["nodes"].as_array().map(|a| a.iter().filter(|m| m["firstUnreadChapter"]["id"].is_i64() && !m["latestReadChapter"].is_null()).collect()).unwrap_or_default();
+            recent.sort_by_key(|m| -num(&m["latestReadChapter"]["lastReadAt"]));
+            recent.truncate(2);
+            for (i, m) in recent.iter().enumerate() {
+                cont_list.append(&continue_card(&ctx, m, i == 0));
+            }
+            cont.set_visible(!as_list && q.is_empty() && !recent.is_empty() && ctx.pref("md.library.continue", "true") == "true");
             // Distinguish "nothing in the library" from "nothing matches the search/filters".
             if st.data["mangas"]["nodes"].as_array().is_some_and(|a| !a.is_empty()) {
                 empty.set_icon_name(Some("system-search-symbolic"));
@@ -371,7 +409,18 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
                         lang_badge.then(|| s(&m["source"]["lang"]).to_uppercase()).filter(|l| !l.is_empty()),
                     ].into_iter().flatten().collect();
                     let badge = (!parts.is_empty()).then(|| parts.join(" · "));
-                    let w = card(&ctx, &crate::title_of(m), &s(&m["thumbnailUrl"]), badge);
+                    // Quiet Atelier tile: progress rule (read share) and a meta line under the title.
+                    let total = m["chapters"]["totalCount"].as_i64().unwrap_or(0);
+                    let progress = (total > 0).then(|| (total - unread).max(0) as f64 / total as f64);
+                    let ch = m["latestReadChapter"]["chapterNumber"].as_f64().filter(|n| *n > 0.0).map(|n| format!("Ch. {n}"));
+                    let meta = match (ch, unread) {
+                        (None, _) if total > 0 && unread >= total => "Not started".to_string(),
+                        (Some(c), 0) => format!("{c} · all read"),
+                        (Some(c), u) => format!("{c} · {u} unread"),
+                        (None, 0) => if total > 0 { "All read".to_string() } else { String::new() },
+                        (None, u) => format!("{u} unread"),
+                    };
+                    let w = crate::cover_card(&ctx, &crate::title_of(m), &s(&m["thumbnailUrl"]), badge, Some(&meta), progress);
                     if cover_only {
                         if let Some(l) = w.last_child() {
                             l.set_visible(false);
@@ -457,9 +506,9 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     };
 
     let refresh: Rc<dyn Fn()> = {
-        let (ctx, state, render, category, source, lang) = (ctx.clone(), state.clone(), render.clone(), category.clone(), source.clone(), lang.clone());
+        let (ctx, state, render, category, source, lang, chips) = (ctx.clone(), state.clone(), render.clone(), category.clone(), source.clone(), lang.clone(), chips.clone());
         Rc::new(move || {
-            let (state, render, category, source, lang, ctx2) = (state.clone(), render.clone(), category.clone(), source.clone(), lang.clone(), ctx.clone());
+            let (state, render, category, source, lang, ctx2, chips) = (state.clone(), render.clone(), category.clone(), source.clone(), lang.clone(), ctx.clone(), chips.clone());
             ctx.run(|c| c.gql(Q, json!({})), move |data| {
                 let hidden: Vec<i64> = serde_json::from_str(&ctx2.pref(HIDDEN_CATS, "[]")).unwrap_or_default();
                 let cats: Vec<Value> = arr(&data["categories"]["nodes"]).into_iter().filter(|c| c["id"].as_i64().is_some_and(|i| i != 0 && !hidden.contains(&i))).collect();
@@ -470,6 +519,11 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
                 let mut langs: Vec<String> = arr(&data["mangas"]["nodes"]).iter().map(|m| s(&m["source"]["lang"])).collect();
                 langs.sort();
                 langs.dedup();
+                let all = arr(&data["mangas"]["nodes"]);
+                let counts: Vec<usize> = std::iter::once(all.len())
+                    .chain(cats.iter().map(|c| all.iter().filter(|m| arr(&m["categories"]["nodes"]).iter().any(|x| x["id"] == c["id"])).count()))
+                    .collect();
+                let chip_names = names.clone();
                 *state.borrow_mut() = Some(State { data, cats });
                 // Keep selections when the option lists didn't change.
                 let set = |dd: &gtk::DropDown, all: &str, items: Vec<String>| {
@@ -480,6 +534,19 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
                     }
                 };
                 set(&category, "All categories", names);
+                chips.remove_all();
+                chips.set_visible(chip_names.len() > 1);
+                let mut first: Option<gtk::ToggleButton> = None;
+                for (i, (name, n)) in chip_names.iter().zip(&counts).enumerate() {
+                    let label = if i == 0 { "All" } else { name.as_str() };
+                    let b = gtk::ToggleButton::builder().label(format!("{label}  {n}")).active(category.selected() as usize == i).build();
+                    b.add_css_class("chip");
+                    b.set_group(first.as_ref());
+                    first.get_or_insert_with(|| b.clone());
+                    let cat = category.clone();
+                    b.connect_toggled(move |b| if b.is_active() && cat.selected() as usize != i { cat.set_selected(i as u32) });
+                    chips.append(&b);
+                }
                 set(&source, "All sources", srcs);
                 set(&lang, "All languages", langs);
                 render();
@@ -555,7 +622,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
                     Ok(ch.len())
                 },
                 move |n: usize| {
-                    c2.toast(format!("[OK] {done_msg}: {n} chapters"));
+                    c2.toast(format!("{done_msg}: {n} chapters"));
                     sel.set_active(false);
                     rn();
                 },
@@ -677,4 +744,46 @@ mod tests {
         assert!(!query_matches(t, "\"academy magic\""));
         assert!(!query_matches(t, "-\"magic academy\""));
     }
+}
+
+/// A "Continue reading" card: small cover, serif title, next chapter, progress rule and a Continue button (the
+/// first card's is the view's one primary action).
+fn continue_card(ctx: &Ctx, m: &Value, primary: bool) -> gtk::Widget {
+    let id = m["id"].as_i64().unwrap_or(0);
+    let next = m["firstUnreadChapter"]["id"].as_i64().unwrap_or(0);
+    let card = gtk::Box::builder().spacing(16).build();
+    card.add_css_class("continue-card");
+    let cover = crate::thumb(ctx, &s(&m["thumbnailUrl"]), 60, 90, gtk::ContentFit::Cover);
+    cover.add_css_class("cover");
+    cover.set_overflow(gtk::Overflow::Hidden);
+    card.append(&cover);
+    let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).hexpand(true).valign(gtk::Align::Center).build();
+    let title = gtk::Label::builder().label(crate::title_of(m)).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    title.add_css_class("continue-title");
+    text.append(&title);
+    let sub = gtk::Label::builder().label(format!("Next: {}", s(&m["firstUnreadChapter"]["name"]))).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    sub.add_css_class("caption");
+    sub.add_css_class("dim-label");
+    text.append(&sub);
+    let total = m["chapters"]["totalCount"].as_i64().unwrap_or(0);
+    let unread = m["unreadCount"].as_i64().unwrap_or(0);
+    if total > 0 {
+        let rule = gtk::ProgressBar::builder().fraction((total - unread).max(0) as f64 / total as f64).margin_top(4).build();
+        rule.add_css_class("progress-rule");
+        text.append(&rule);
+    }
+    card.append(&text);
+    let b = gtk::Button::builder().label(if primary { "Continue" } else { "Resume" }).valign(gtk::Align::Center).build();
+    if primary {
+        b.add_css_class("suggested-action");
+    }
+    let c = ctx.clone();
+    b.connect_clicked(move |_| details::read_chapter(&c, id, next));
+    card.append(&b);
+    // The rest of the card opens the series.
+    let click = gtk::GestureClick::new();
+    let c = ctx.clone();
+    click.connect_released(move |_, _, _, _| details::open(&c, id));
+    text.add_controller(click);
+    card.upcast()
 }

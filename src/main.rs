@@ -67,7 +67,7 @@ impl Ctx {
             };
             #[cfg(debug_assertions)]
             eprintln!("toast error: {msg}");
-            ctx.toast(format!("[ERR] {msg}"));
+            ctx.toast(&msg);
             err(msg);
         });
     }
@@ -130,7 +130,7 @@ pub fn boxed_list() -> gtk::ListBox {
 
 /// Centered, width-clamped column for list screens.
 pub fn column(child: &impl IsA<gtk::Widget>) -> adw::Clamp {
-    adw::Clamp::builder().maximum_size(900).child(child).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build()
+    adw::Clamp::builder().maximum_size(900).child(child).margin_top(16).margin_bottom(32).margin_start(24).margin_end(24).build()
 }
 
 pub fn s(v: &Value) -> String {
@@ -177,14 +177,22 @@ pub fn thumb(ctx: &Ctx, url: &str, w: i32, h: i32, fit: gtk::ContentFit) -> gtk:
     o.upcast()
 }
 
-pub fn card(ctx: &Ctx, title: &str, thumb: &str, badge: Option<String>) -> gtk::Box {
+/// Quiet Atelier cover tile: 2:3 cover with 3 px corners (a monogram until art loads, or when there is none), an
+/// optional progress rule (0–1, accent for read), then the title and an optional meta line. The last child is the
+/// text box, so callers can hide it for a cover-only grid.
+pub fn cover_card(ctx: &Ctx, title: &str, thumb: &str, badge: Option<String>, meta: Option<&str>, progress: Option<f64>) -> gtk::Box {
     // The picture is an overlay so its (large) natural size never drives the card size; the base box does.
-    let base = gtk::Box::builder().width_request(150).height_request(215).build();
+    let base = gtk::Box::builder().width_request(150).height_request(225).build();
     base.add_css_class("halftone");
+    let initial = title.trim_start_matches("The ").chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    let mono = gtk::Label::builder().label(initial).hexpand(true).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+    mono.add_css_class("cover-initial");
+    mono.set_accessible_role(gtk::AccessibleRole::Presentation);
+    base.append(&mono);
     let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).alternative_text(title).build();
     load_cover(ctx, thumb, &pic);
     let overlay = gtk::Overlay::builder().child(&base).overflow(gtk::Overflow::Hidden).halign(gtk::Align::Center).build();
-    overlay.add_css_class("card");
+    overlay.add_css_class("cover");
     overlay.add_overlay(&pic);
     overlay.set_clip_overlay(&pic, true);
     if let Some(b) = badge {
@@ -192,10 +200,24 @@ pub fn card(ctx: &Ctx, title: &str, thumb: &str, badge: Option<String>) -> gtk::
         l.add_css_class("badge");
         overlay.add_overlay(&l);
     }
-    let label = gtk::Label::builder().label(title).wrap(true).lines(2).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(18).justify(gtk::Justification::Center).build();
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).width_request(150).halign(gtk::Align::Center).build();
     b.append(&overlay);
-    b.append(&label);
+    if let Some(f) = progress {
+        let rule = gtk::ProgressBar::builder().fraction(f.clamp(0.0, 1.0)).build();
+        rule.add_css_class("progress-rule");
+        rule.set_accessible_role(gtk::AccessibleRole::Presentation);
+        b.append(&rule);
+    }
+    let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
+    let label = gtk::Label::builder().label(title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(18).tooltip_text(title).build();
+    label.add_css_class("cover-title");
+    text.append(&label);
+    if let Some(m) = meta.filter(|m| !m.is_empty()) {
+        let l = gtk::Label::builder().label(m).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(20).build();
+        l.add_css_class("cover-meta");
+        text.append(&l);
+    }
+    b.append(&text);
     b
 }
 
@@ -236,7 +258,7 @@ pub fn context_menu(w: &gtk::Widget, build: impl Fn() -> (gio::Menu, gio::Simple
 }
 
 thread_local! {
-    static NARROW: adw::Breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(adw::BreakpointConditionLengthType::MaxWidth, 700.0, adw::LengthUnit::Sp));
+    static NARROW: adw::Breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(adw::BreakpointConditionLengthType::MaxWidth, 780.0, adw::LengthUnit::Sp));
 }
 
 /// The one "narrow window" breakpoint. A window applies only one breakpoint at a time, so every screen adds its
@@ -273,7 +295,7 @@ pub fn icon_group(buttons: &[&gtk::Widget]) -> gtk::Box {
 
 pub fn flowbox() -> gtk::FlowBox {
     // Up to 40 columns: grids add columns as the window widens instead of spreading a few covers apart.
-    gtk::FlowBox::builder().homogeneous(true).max_children_per_line(40).selection_mode(gtk::SelectionMode::None).activate_on_single_click(true).valign(gtk::Align::Start).row_spacing(12).column_spacing(12).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build()
+    gtk::FlowBox::builder().homogeneous(true).max_children_per_line(40).selection_mode(gtk::SelectionMode::None).activate_on_single_click(true).valign(gtk::Align::Start).row_spacing(8).column_spacing(4).margin_top(8).margin_bottom(24).margin_start(16).margin_end(16).css_classes(["covers"]).build()
 }
 
 /// One-time move of data/config/cache from the pre-rename "manga-desktop" dirs.
@@ -386,13 +408,75 @@ fn open_pending(ctx: &Rc<RefCell<Option<Ctx>>>, pending: &Rc<RefCell<Vec<PathBuf
     }
 }
 
+/// Quiet Atelier header navigation: text tabs (34 px, current one in the well) bound to the stack, with an optional
+/// count pill after a tab's label.
+fn section_tabs(stack: &adw::ViewStack, pills: &[(&str, &gtk::Label)]) -> gtk::Widget {
+    let nav = gtk::Box::builder().spacing(2).build();
+    nav.update_property(&[gtk::accessible::Property::Label("Sections")]);
+    let pages = stack.pages();
+    let mut first: Option<gtk::ToggleButton> = None;
+    let mut tabs = vec![];
+    for i in 0..pages.n_items() {
+        let Some(p) = pages.item(i).and_downcast::<adw::ViewStackPage>() else { continue };
+        let name = p.name().map(|n| n.to_string()).unwrap_or_default();
+        let inner = gtk::Box::builder().spacing(6).build();
+        inner.append(&gtk::Label::new(p.title().as_deref()));
+        if let Some((_, pill)) = pills.iter().find(|(n, _)| *n == name) {
+            inner.append(*pill);
+        }
+        let b = gtk::ToggleButton::builder().child(&inner).active(stack.visible_child_name().as_deref() == Some(name.as_str())).build();
+        b.add_css_class("section-tab");
+        b.set_group(first.as_ref());
+        first.get_or_insert_with(|| b.clone());
+        let (st, n) = (stack.clone(), name.clone());
+        b.connect_toggled(move |b| if b.is_active() { st.set_visible_child_name(&n) });
+        nav.append(&b);
+        tabs.push((name, b));
+    }
+    stack.connect_visible_child_name_notify(move |st| {
+        let cur = st.visible_child_name();
+        for (n, b) in &tabs {
+            if cur.as_deref() == Some(n.as_str()) && !b.is_active() {
+                b.set_active(true);
+            }
+        }
+    });
+    // Never sets the window's minimum width: in a tight window the strip clips instead (narrow windows switch to
+    // the bottom bar anyway).
+    gtk::ScrolledWindow::builder().child(&nav).hscrollbar_policy(gtk::PolicyType::External).vscrollbar_policy(gtk::PolicyType::Never).propagate_natural_width(true).build().upcast()
+}
+
+/// Settings opens as its own page from the header's gear (Quiet Atelier: not a section tab).
+pub fn open_settings(ctx: &Ctx) {
+    if ctx.nav.find_page("settings").is_some() {
+        return;
+    }
+    let tv = adw::ToolbarView::new();
+    tv.add_top_bar(&adw::HeaderBar::new());
+    tv.set_content(Some(&settings::page(ctx)));
+    ctx.nav.push(&adw::NavigationPage::builder().tag("settings").title("Settings").child(&tv).build());
+}
+
 fn show_main(ctx: &Ctx) {
     // Not homogeneous: one tab's wide toolbar must not set the minimum window width for all of them.
     let stack = adw::ViewStack::builder().hhomogeneous(false).vhomogeneous(false).build();
     let lib = library::page(ctx);
     stack.add_titled_with_icon(&lib.0, Some("library"), "Library", "view-grid-symbolic");
-    let ups = updates::page(ctx);
-    stack.add_titled_with_icon(&ups.0, Some("updates"), "Updates", "view-refresh-symbolic");
+    // Updates tab badge: unread chapters from the latest library updates (Quiet Atelier header).
+    let ups_page: Rc<RefCell<Option<adw::ViewStackPage>>> = Rc::default();
+    let up = ups_page.clone();
+    let ups_pill = gtk::Label::builder().visible(false).valign(gtk::Align::Center).build();
+    ups_pill.add_css_class("count-pill");
+    let pill = ups_pill.clone();
+    let ups = updates::page(ctx, Rc::new(move |n| {
+        if let Some(p) = up.borrow().as_ref() {
+            p.set_badge_number(n); // the narrow bottom bar shows this
+        }
+        pill.set_label(&n.to_string());
+        pill.set_visible(n > 0);
+    }));
+    *ups_page.borrow_mut() = Some(stack.add_titled_with_icon(&ups.0, Some("updates"), "Updates", "view-refresh-symbolic"));
+    let ups_first = ups.1.clone();
     let (browse_w, _run_global) = browse::page(ctx);
     stack.add_titled_with_icon(&browse_w, Some("browse"), "Browse", "system-search-symbolic");
     let dl = downloads::page(ctx);
@@ -400,7 +484,6 @@ fn show_main(ctx: &Ctx) {
     let hist = history::page(ctx);
     stack.add_titled_with_icon(&hist.0, Some("history"), "History", "document-open-recent-symbolic");
     stack.add_titled_with_icon(&extensions::page(ctx), Some("extensions"), "Extensions", "application-x-addon-symbolic");
-    stack.add_titled_with_icon(&settings::page(ctx), Some("settings"), "Settings", "emblem-system-symbolic");
 
     // Refresh data-driven tabs when they become visible or when the user comes back from a pushed page.
     let refresh: Rc<dyn Fn()> = {
@@ -422,14 +505,26 @@ fn show_main(ctx: &Ctx) {
     let r = refresh.clone();
     ctx.nav.connect_visible_page_notify(move |_| r());
 
-    let header = adw::HeaderBar::builder().title_widget(&adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).build()).build();
+    let header = adw::HeaderBar::builder().title_widget(&section_tabs(&stack, &[("updates", &ups_pill)])).build();
     // Komikku "More": downloaded-only and incognito modes, statistics.
     let menu = gio::Menu::new();
     menu.append(Some("Downloaded only"), Some("app-more.downloaded-only"));
     menu.append(Some("Incognito mode"), Some("app-more.incognito"));
     menu.append(Some("Statistics"), Some("app-more.stats"));
-    let more = gtk::MenuButton::builder().icon_name("open-menu-symbolic").tooltip_text("More").menu_model(&menu).build();
+    let more = gtk::MenuButton::builder().icon_name("view-more-horizontal-symbolic").tooltip_text("More").menu_model(&menu).build();
     header.pack_end(&more);
+    // Quiet Atelier header: Settings is an icon beside More, not a section tab; it opens as its own page.
+    let settings_btn = gtk::Button::builder().icon_name("emblem-system-symbolic").tooltip_text("Settings").build();
+    let c = ctx.clone();
+    settings_btn.connect_clicked(move |_| open_settings(&c));
+    header.pack_end(&settings_btn);
+    // Brand mark: crescent moon + serif wordmark.
+    let brand = gtk::Box::builder().spacing(8).margin_start(4).build();
+    brand.append(&gtk::Image::from_icon_name("weather-clear-night-symbolic"));
+    let word = gtk::Label::new(Some("Tsukiyo"));
+    word.add_css_class("brand");
+    brand.append(&word);
+    header.pack_start(&brand);
     let group = gio::SimpleActionGroup::new();
     let incognito_icon = gtk::Image::from_icon_name("view-conceal-symbolic");
     incognito_icon.set_tooltip_text(Some("Incognito: reading progress and history are not saved"));
@@ -472,6 +567,7 @@ fn show_main(ctx: &Ctx) {
     ctx.window.add_breakpoint(bp);
     ctx.nav.replace(&[adw::NavigationPage::builder().tag("main").title("Tsukiyo").child(&tv).build()]);
     refresh();
+    ups_first(); // fill the Updates badge without visiting the tab
     watch_library_updates(ctx);
     #[cfg(debug_assertions)]
     debug_hooks(ctx, &stack, &*_run_global);
@@ -532,6 +628,7 @@ fn watch_library_updates(ctx: &Ctx) {
 
 /// Dev-only automation for headless checks: MD_TAB=browse, MD_MANGA=<id>, MD_READ=<manga>:<chapter>, MD_FILE=<path>,
 /// MD_ACTIONS=next,next,cycle… (reader actions, 1/s), MD_SHOTS=<dir> (window PNG every 3 s), MD_CHAPTER_DIALOG=1 (with MD_MANGA), MD_GLOBAL=<query> (global search).
+/// MD_NO_ANIM=1 (animations off, as with the desktop's reduced-motion setting).
 #[cfg(debug_assertions)]
 fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack, run_global: &dyn Fn(&str)) {
     let var = |k| std::env::var(k).ok();
@@ -555,7 +652,7 @@ fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack, run_global: &dyn Fn(&str)) {
         }
     }
     if let Some(t) = var("MD_TAB") {
-        stack.set_visible_child_name(&t);
+        if t == "settings" { open_settings(ctx) } else { stack.set_visible_child_name(&t) }
     }
     if let Some(id) = var("MD_MANGA").and_then(|v| v.parse().ok()) {
         details::open(ctx, id);
@@ -565,6 +662,12 @@ fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack, run_global: &dyn Fn(&str)) {
     }
     if let Some(p) = var("MD_FILE") {
         library::open_local(ctx, p.into());
+    }
+    // Dev-only: MD_NO_ANIM=1 turns animations off the way the desktop's reduced-motion switch does.
+    if var("MD_NO_ANIM").is_some() {
+        if let Some(st) = gtk::Settings::default() {
+            st.set_gtk_enable_animations(false);
+        }
     }
     if let Some(actions) = var("MD_ACTIONS") {
         let mut it: Vec<String> = actions.split(',').map(String::from).rev().collect();

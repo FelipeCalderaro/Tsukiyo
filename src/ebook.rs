@@ -47,6 +47,11 @@ fn serve(req: &webkit6::URISchemeRequest) {
     let (bytes, mime): (glib::Bytes, &str) = if path.starts_with("book/") {
         let Some(Ok(data)) = BOOK.with_borrow(|b| b.as_ref().map(std::fs::read)) else { return not_found(req) };
         (glib::Bytes::from_owned(data), "application/octet-stream")
+    } else if let Some(name) = path.strip_prefix("fonts/") {
+        // The bundled Literata, for book text: the WebKit web process can't see fonts registered in the app process,
+        // so the book stylesheet loads them with @font-face (only the embedded font files are reachable).
+        let Some((_, data)) = crate::theme::FONTS.iter().find(|(n, _)| *n == name && n.starts_with("Literata")) else { return not_found(req) };
+        (glib::Bytes::from_static(data), "font/ttf")
     } else {
         let Some((_, data)) = ASSETS.iter().find(|(p, _)| *p == path) else { return not_found(req) };
         (glib::Bytes::from_static(data), if path.ends_with(".html") { "text/html" } else { "text/javascript" })
@@ -82,7 +87,7 @@ impl Style {
         Style {
             font_size: ctx.pref_n("md.ebook.font_size", 100) as u32,
             line_height: ctx.pref("md.ebook.line_height", "1.5").parse().unwrap_or(1.5),
-            font: ctx.pref("md.ebook.font", "serif"),
+            font: ctx.pref("md.ebook.font", "Literata"),
             theme: ctx.pref("md.ebook.theme", if adw::StyleManager::default().is_dark() { "dark" } else { "light" }),
             flow: ctx.pref("md.ebook.flow", "paginated"),
             width: ctx.pref_n("md.ebook.width", 720) as u32,
@@ -156,7 +161,7 @@ pub fn open(ctx: &Ctx, path: PathBuf) {
         r.set_selected(items.iter().position(|i| *i == cur).unwrap_or(0) as u32);
         r
     };
-    let font = pick("Font", &["serif", "sans-serif", "monospace"], &style.borrow().font);
+    let font = pick("Font", &["Literata", "serif", "sans-serif", "monospace"], &style.borrow().font);
     let theme = pick("Theme", &["light", "dark", "sepia"], &style.borrow().theme);
     let flow = pick("Layout", &["paginated", "scrolled"], &style.borrow().flow);
     let prefs = adw::PreferencesGroup::builder().margin_start(6).margin_end(6).margin_top(6).margin_bottom(6).width_request(340).build();

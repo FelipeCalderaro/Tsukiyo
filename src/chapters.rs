@@ -312,7 +312,7 @@ pub fn dialog(ctx: &Ctx, m: &Value, reload: Rc<dyn Fn(bool)>) {
         for (k, val) in DEFAULTABLE.iter().zip(defaults_of(&cur2.borrow())) {
             c2.set_pref(k, &val);
         }
-        c2.toast("[OK] Saved as default");
+        c2.toast("Saved as default");
     });
     bar.pack_end(&def);
     tv.add_bottom_bar(&bar);

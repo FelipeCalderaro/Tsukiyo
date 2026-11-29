@@ -25,8 +25,8 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn(bool)>) {
     let clear = gtk::Button::with_label("Clear queue");
     let usage = gtk::Label::new(None);
     usage.add_css_class("dim-label");
-    usage.add_css_class("mono");
-    state.add_css_class("mono");
+    usage.add_css_class("numeric");
+    state.add_css_class("heading");
     let bar = crate::wrap_bar(6);
     bar.append(&state);
     bar.append(&usage);
@@ -34,7 +34,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn(bool)>) {
     bar.append(&clear);
     let queue = boxed_list();
     let done_title = gtk::Label::builder().label("Downloaded chapters").xalign(0.0).margin_top(12).build();
-    done_title.add_css_class("heading");
+    done_title.add_css_class("eyebrow");
     let done = boxed_list();
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
     body.append(&bar);
@@ -57,16 +57,16 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn(bool)>) {
     clear.connect_clicked(move |_| mutate(&c, "mutation{clearDownloader(input:{}){clientMutationId}}", json!({})));
 
     // Only re-render the queue when it changed, so buttons don't flicker under the pointer.
-    let last_sig = Rc::new(RefCell::new(String::new()));
+    let last_sig = Rc::new(RefCell::new("\u{0}".to_string())); // never a real signature, so the first poll renders (empty queue too)
     let poll: Rc<dyn Fn(bool)> = {
         let (ctx, queue, done, state, toggle, running, usage) = (ctx.clone(), queue.clone(), done.clone(), state.clone(), toggle.clone(), running.clone(), usage.clone());
         Rc::new(move |full: bool| {
             let (ctx2, queue, done, state, toggle, running, usage, last_sig, done_title) = (ctx.clone(), queue.clone(), done.clone(), state.clone(), toggle.clone(), running.clone(), usage.clone(), last_sig.clone(), done_title.clone());
             ctx.run(
                 move |c| {
-                    let q = c.gql("{downloadStatus{state queue{state progress tries position chapter{id name} manga{title}}}}", json!({}))?;
+                    let q = c.gql("{downloadStatus{state queue{state progress tries position chapter{id name} manga{title thumbnailUrl}}}}", json!({}))?;
                     let d = if full {
-                        Some((c.gql("{chapters(condition:{isDownloaded:true},order:[{by:FETCHED_AT,byType:DESC}],first:100){totalCount nodes{id name manga{title}}}}", json!({}))?, dir_size(&data_dir().join("backend/downloads"))))
+                        Some((c.gql("{chapters(condition:{isDownloaded:true},order:[{by:FETCHED_AT,byType:DESC}],first:100){totalCount nodes{id name manga{title thumbnailUrl}}}}", json!({}))?, dir_size(&data_dir().join("backend/downloads"))))
                     } else {
                         None
                     };
@@ -79,7 +79,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn(bool)>) {
                     toggle.set_label(if is_running { "Pause" } else { "Start" });
                     let items = arr(&st["queue"]);
                     let failed = items.iter().filter(|x| x["state"] == "ERROR").count();
-                    state.set_text(&format!("{} {} queued · {failed} failed", if is_running { "[RUN]" } else { "[IDLE]" }, items.len()));
+                    state.set_text(&format!("{} {} queued · {failed} failed", if is_running { "Downloading ·" } else { "Paused ·" }, items.len()));
                     let sig = items.iter().map(|x| format!("{}{}{}", x["chapter"]["id"], x["state"], x["tries"])).collect::<String>();
                     if *last_sig.borrow() != sig {
                         *last_sig.borrow_mut() = sig;
@@ -87,13 +87,15 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn(bool)>) {
                         for it in &items {
                             let cid = it["chapter"]["id"].as_i64().unwrap_or(0);
                             let err = it["state"] == "ERROR";
-                            let r = row(&format!("{} — {}", s(&it["manga"]["title"]), s(&it["chapter"]["name"])), &if err { format!("[ERR] failed after {} tries", it["tries"]) } else if it["state"] == "DOWNLOADING" { format!("[RUN] {:.0}%", it["progress"].as_f64().unwrap_or(0.0) * 100.0) } else { "[WAIT] queued".to_string() });
+                            let r = row(&format!("{} · {}", s(&it["manga"]["title"]), s(&it["chapter"]["name"])), &if err { format!("Failed after {} tries", it["tries"]) } else if it["state"] == "DOWNLOADING" { format!("Downloading · {:.0}%", it["progress"].as_f64().unwrap_or(0.0) * 100.0) } else { "Queued".to_string() });
                             let pb = gtk::ProgressBar::builder().fraction(it["progress"].as_f64().unwrap_or(0.0)).valign(gtk::Align::Center).width_request(120).build();
                             pb.set_widget_name(&format!("pb{cid}"));
+                            r.add_prefix(&cover_thumb(&ctx2, &s(&it["manga"]["thumbnailUrl"])));
                             r.add_suffix(&pb);
                             if err {
-                                let retry = gtk::Button::builder().icon_name("view-refresh-symbolic").tooltip_text("Retry").valign(gtk::Align::Center).build();
-                                retry.add_css_class("flat");
+                                let retry = gtk::Button::builder().label("Retry").tooltip_text("Download again").valign(gtk::Align::Center).build();
+                                retry.add_css_class("compact");
+                                r.add_css_class("failed");
                                 let c = ctx2.clone();
                                 retry.connect_clicked(move |_| c.run(move |cl| {
                                     cl.gql("mutation($i:Int!){dequeueChapterDownload(input:{id:$i}){clientMutationId}}", json!({"i": cid}))?;
@@ -134,6 +136,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn(bool)>) {
                         for ch in arr(&d["chapters"]["nodes"]) {
                             let cid = ch["id"].as_i64().unwrap_or(0);
                             let r = row(&s(&ch["manga"]["title"]), &s(&ch["name"]));
+                            r.add_prefix(&cover_thumb(&ctx2, &s(&ch["manga"]["thumbnailUrl"])));
                             let del = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text("Remove downloaded chapter").valign(gtk::Align::Center).build();
                             del.add_css_class("flat");
                             let (c, rr) = (ctx2.clone(), r.clone());
@@ -186,4 +189,13 @@ fn find_pb(row: &gtk::Widget) -> Option<gtk::ProgressBar> {
         }
     }
     None
+}
+
+/// Queue-row cover: 32 × 48, 2:3 like every cover (Quiet Atelier feedback rows).
+fn cover_thumb(ctx: &Ctx, url: &str) -> gtk::Widget {
+    let t = crate::thumb(ctx, url, 32, 48, gtk::ContentFit::Cover);
+    t.add_css_class("cover");
+    t.set_overflow(gtk::Overflow::Hidden);
+    t.set_valign(gtk::Align::Center);
+    t
 }

@@ -76,11 +76,11 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("zoom_reset", "0 KP_0"),
     ("exit", "Escape"),
     ("next_chapter", "bracketright n"),
-    ("prev_chapter", "bracketleft p"),
+    ("prev_chapter", "bracketleft"),
     ("cycle_mode", "m"),
     ("toggle_direction", "d"),
     ("toggle_overlay", "o Return"),
-    ("autoscroll", "a"),
+    ("autoscroll", "a p"), // P "plays": start/stop autoscroll
     ("autoscroll_faster", "period"),
     ("autoscroll_slower", "comma"),
     ("display_menu", "c"),
@@ -130,6 +130,8 @@ mod tests {
         assert_eq!(k.action(gdk::Key::space), Some("next"));
         assert_eq!(k.action(gdk::Key::Right), Some("right"));
         assert_eq!(k.action(gdk::Key::c), Some("display_menu"));
+        assert_eq!(k.action(gdk::Key::p), Some("autoscroll"));
+        assert_eq!(k.action(gdk::Key::P), Some("autoscroll"));
     }
 
     #[test]

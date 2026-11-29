@@ -101,9 +101,13 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn(&str)>) {
     let (feed, load_feed) = search::feed(ctx);
     stack.add_titled(&feed, Some("feed"), "Feed");
     stack.set_visible_child_name("sources");
-    let switcher = gtk::StackSwitcher::builder().stack(&stack).halign(gtk::Align::Center).margin_top(6).build();
-    // Narrow tiles: the switcher scrolls instead of setting the window's minimum width.
-    let switcher = gtk::ScrolledWindow::builder().child(&switcher).vscrollbar_policy(gtk::PolicyType::Never).propagate_natural_width(true).build();
+    let switcher = gtk::StackSwitcher::builder().stack(&stack).halign(gtk::Align::Start).build();
+    // Narrow tiles: the switcher scrolls instead of setting the window's minimum width. The page margin sits outside
+    // the scroller so the control never runs to the window edge (24 px, 16 when narrow).
+    let switcher = gtk::ScrolledWindow::builder().child(&switcher).vscrollbar_policy(gtk::PolicyType::Never).propagate_natural_width(true).margin_top(16).margin_start(24).margin_end(24).build();
+    let bp = crate::narrow();
+    bp.add_setter(&switcher, "margin-start", Some(&16.to_value()));
+    bp.add_setter(&switcher, "margin-end", Some(&16.to_value()));
     let feed_loaded = Rc::new(Cell::new(false));
     stack.connect_visible_child_name_notify(move |st| {
         if st.visible_child_name().as_deref() == Some("feed") && !feed_loaded.replace(true) {
@@ -149,7 +153,10 @@ fn source_view(ctx: &Ctx) -> gtk::Widget {
     let select = gtk::ToggleButton::builder().icon_name("selection-mode-symbolic").tooltip_text("Select several to add to the library").build();
     select.update_property(&[gtk::accessible::Property::Label("Select")]);
     // Two rows: which source (and its listings), then searching it.
-    let bar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(12).margin_end(12).margin_top(6).build();
+    let bar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(24).margin_end(24).margin_top(12).build();
+    for p in ["margin-start", "margin-end"] {
+        crate::narrow().add_setter(&bar, p, Some(&16.to_value()));
+    }
     let row1 = crate::wrap_bar(6);
     source.set_hexpand(true);
     let icons = crate::icon_group(&[pin.upcast_ref(), settings.upcast_ref(), select.upcast_ref()]);
@@ -164,7 +171,7 @@ fn source_view(ctx: &Ctx) -> gtk::Widget {
     bar.append(&row1);
     bar.append(&row2);
     // Saved searches as chips under the bar.
-    let chips = gtk::Box::builder().spacing(6).margin_start(12).margin_end(12).visible(false).build();
+    let chips = gtk::Box::builder().spacing(6).margin_start(24).margin_end(24).margin_top(4).visible(false).build();
     let grid = flowbox();
     let more = gtk::Button::builder().label("Load more").halign(gtk::Align::Center).margin_bottom(12).visible(false).build();
     let spinner = gtk::Spinner::builder().spinning(true).width_request(32).height_request(32).margin_top(24).visible(false).build();
@@ -491,7 +498,7 @@ fn source_view(ctx: &Ctx) -> gtk::Widget {
         let (c2, sel) = (c.clone(), sel.clone());
         let n = ids.len();
         c.run(move |cl| cl.gql("mutation($ids:[Int!]!){updateMangas(input:{ids:$ids,patch:{inLibrary:true}}){clientMutationId}}", json!({"ids": ids})), move |_| {
-            c2.toast(format!("[OK] Added {n} to library"));
+            c2.toast(format!("Added {n} to library"));
             sel.set_active(false);
         });
     });

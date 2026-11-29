@@ -187,16 +187,17 @@ fn fill(ctx: &Ctx, content: &gtk::Box, bottom: &gtk::ActionBar, m: &Value, extra
     // ---- header: cover + metadata
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 18);
     let cover = gtk::Picture::builder().width_request(200).height_request(285).content_fit(gtk::ContentFit::Cover).can_shrink(true).alternative_text(s(&m["title"])).valign(gtk::Align::Start).build();
-    cover.add_css_class("card");
+    cover.add_css_class("cover");
     load_cover(ctx, &s(&m["thumbnailUrl"]), &cover);
     // Komikku panorama cover: a wide cover is shown whole instead of cropped to portrait.
     let accent_target = content.clone();
     cover.connect_paintable_notify(move |p| {
         // Komikku auto theme colour: the primary button takes the cover's dominant edge colour.
         if let Some(t) = p.paintable().and_downcast::<gdk::Texture>() {
-            let [r, g, b] = crate::reader::accent_color(&t);
-            let fg = if (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000 > 140 { "#111" } else { "#fff" };
-            ACCENT.with(|a| a.load_from_string(&format!(".cover-accent button.suggested-action {{ background: rgb({r},{g},{b}); color: {fg}; }}")));
+            // Quiet Atelier keeps one quiet accent: the cover colour is muted (40% toward grey) and darkened to a
+            // matte ink tone so light text on it always passes 4.5:1.
+            let [r, g, b] = muted_ink(crate::reader::accent_color(&t));
+            ACCENT.with(|a| a.load_from_string(&format!(".cover-accent button.suggested-action {{ background: rgb({r},{g},{b}); color: #F8F7F3; }}")));
             accent_target.add_css_class("cover-accent");
         }
         if p.paintable().is_some_and(|t| t.intrinsic_width() > t.intrinsic_height()) {
@@ -211,39 +212,76 @@ fn fill(ctx: &Ctx, content: &gtk::Box, bottom: &gtk::ActionBar, m: &Value, extra
     info.append(&title);
     let f = |k: &str| crate::field_of(m, k);
     let by: Vec<String> = [f("author"), f("artist")].into_iter().filter(|x| !x.is_empty()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-    let status = f("status").replace('_', " ").to_lowercase();
-    for line in [by.join(" · "), format!("{} [{}] · {status}", s(&m["source"]["displayName"]), s(&m["source"]["lang"]))] {
+    let status_raw = f("status");
+    for line in [by.join(" · "), format!("{} · {}", s(&m["source"]["displayName"]), s(&m["source"]["lang"]).to_uppercase())] {
         if !line.trim().is_empty() {
             let l = gtk::Label::builder().label(line).wrap(true).xalign(0.0).build();
             l.add_css_class("dim-label");
             info.append(&l);
         }
     }
+    // Status uses words, tinted by meaning (Quiet Atelier chips & badges).
+    if !status_raw.is_empty() && status_raw != "UNKNOWN" {
+        let mut word = status_raw.replace('_', " ").to_lowercase();
+        word[..1].make_ascii_uppercase();
+        let pill = gtk::Label::builder().label(word).halign(gtk::Align::Start).build();
+        pill.add_css_class("status-pill");
+        pill.add_css_class(match status_raw.as_str() {
+            "ONGOING" | "COMPLETED" | "PUBLISHING_FINISHED" => "ok",
+            "ON_HIATUS" => "warn",
+            "CANCELLED" => "err",
+            _ => "neutral",
+        });
+        info.append(&pill);
+    }
     let genres = clean_tags(genres_of(m));
     if !genres.is_empty() {
-        // One wrapping line of links (Komikku: tapping a tag searches for it); long lists show the first few + "+N".
-        let markup = |all: bool| {
-            let shown: Vec<String> = genres.iter().enumerate().take(if all { usize::MAX } else { TAGS_SHOWN }).map(|(i, g)| format!("<a href=\"tag:{i}\">{}</a>", glib::markup_escape_text(g))).collect();
-            let more = if !all && genres.len() > TAGS_SHOWN { format!("\u{a0} <a href=\"more\">+{}\u{a0}more</a>", genres.len() - TAGS_SHOWN) } else { String::new() };
-            shown.join(" · ") + &more
-        };
-        let tags = gtk::Label::builder().use_markup(true).label(markup(false)).wrap(true).xalign(0.0).build();
-        tags.add_css_class("tags");
-        let all = markup(true);
-        let (c, lang) = (ctx.clone(), s(&m["source"]["lang"]));
-        tags.connect_activate_link(move |l, uri| {
-            if uri == "more" {
-                l.set_markup(&all);
-            } else if let Some(g) = uri.strip_prefix("tag:").and_then(|i| i.parse::<usize>().ok()).and_then(|i| genres.get(i)) {
+        // Tags are outlined links that open a search (Komikku: tapping a tag searches for it); long lists show the
+        // first few, then "+N more".
+        let tags = crate::wrap_bar(6);
+        tags.set_margin_top(4);
+        let open_tag = {
+            let (c, lang) = (ctx.clone(), s(&m["source"]["lang"]));
+            Rc::new(move |g: &str| {
                 let (w, run) = crate::search::global(&c, None, g, Some(lang.clone()));
                 let tv = adw::ToolbarView::new();
                 tv.add_top_bar(&adw::HeaderBar::new());
                 tv.set_content(Some(&w));
                 c.nav.push(&adw::NavigationPage::builder().title(format!("Search: {g}")).child(&tv).build());
                 run(g);
+            })
+        };
+        let add = |tags: &gtk::FlowBox, g: &str, hidden: bool| {
+            let b = gtk::Button::builder().label(g).tooltip_text(format!("Search all sources for {g}")).build();
+            b.add_css_class("tag");
+            let (o, g) = (open_tag.clone(), g.to_string());
+            b.connect_clicked(move |_| o(&g));
+            tags.append(&b);
+            if hidden {
+                if let Some(p) = b.parent() {
+                    p.set_visible(false);
+                }
             }
-            glib::Propagation::Stop
-        });
+        };
+        for (i, g) in genres.iter().enumerate() {
+            add(&tags, g, i >= TAGS_SHOWN);
+        }
+        if genres.len() > TAGS_SHOWN {
+            let more = gtk::Button::builder().label(format!("+{} more", genres.len() - TAGS_SHOWN)).build();
+            more.add_css_class("small-link");
+            let t = tags.clone();
+            more.connect_clicked(move |b| {
+                let mut i = 0;
+                while let Some(child) = t.child_at_index(i) {
+                    child.set_visible(true);
+                    i += 1;
+                }
+                if let Some(p) = b.parent() {
+                    p.set_visible(false);
+                }
+            });
+            tags.append(&more);
+        }
         info.append(&tags);
     }
     // Cover viewer (Komikku: tap cover → full size, save, share).
@@ -545,7 +583,7 @@ fn fill(ctx: &Ctx, content: &gtk::Box, bottom: &gtk::ActionBar, m: &Value, extra
                     c.track_progress(id)?;
                 }
                 Ok(())
-            }, move |_| { c3.toast(format!("[OK] {tip}")); rl(false) });
+            }, move |_| { c3.toast(tip.to_string()); rl(false) });
         });
     }
     // Scrolls rather than forcing a minimum window width (a hidden revealer still reserves its width).
@@ -592,27 +630,36 @@ fn fill(ctx: &Ctx, content: &gtk::Box, bottom: &gtk::ActionBar, m: &Value, extra
             }
         }
         let lp = c["lastPageRead"].as_i64().unwrap_or(0);
-        if !read && lp > 0 {
-            sub.push(crate::page_progress(&c["lastPageRead"], &c["pageCount"]));
-        }
+        let reading = !read && lp > 0;
         if c["isBookmarked"] == true {
-            sub.push("★ bookmarked".into());
+            sub.push("Bookmarked".into());
         }
+        // Quiet Atelier chapter row: number column, read rows drop to Text 2, the one in progress takes
+        // accent-soft and an italic folio so the reader finds their place at a glance.
         let r = row(&chapters::title(&view, c), &sub.join(" · "));
         r.set_activatable(true);
-        if read {
-            r.add_css_class("dim-label");
-        }
+        r.add_css_class("chapter");
+        r.add_css_class(if read { "read" } else if reading { "reading" } else { "unread" });
         let cb = gtk::CheckButton::builder().visible(false).valign(gtk::Align::Center).build();
         let cs = count_selected.clone();
         cb.connect_toggled(move |_| cs());
         r.add_prefix(&cb);
+        if let Some(n) = c["chapterNumber"].as_f64().filter(|n| *n >= 0.0) {
+            let num = gtk::Label::builder().label(format!("{n}")).xalign(0.0).valign(gtk::Align::Center).build();
+            num.add_css_class("chapter-num");
+            r.add_prefix(&num);
+        }
+        if reading {
+            let folio = gtk::Label::builder().label(match c["pageCount"].as_i64().filter(|n| *n > 0) { Some(n) => format!("p. {} / {n}", lp + 1), None => format!("p. {}", lp + 1) }).valign(gtk::Align::Center).build();
+            folio.add_css_class("folio");
+            r.add_suffix(&folio);
+        }
         checks.borrow_mut().push((cid, cb.clone()));
         let (c2, mm, sel) = (ctx.clone(), m.clone(), select.clone());
         r.connect_activated(move |_| if sel.is_active() { cb.set_active(!cb.is_active()) } else { reader::open(&c2, chapters::reader_open(&c2, &mm, cid)) });
 
         if downloaded {
-            r.add_suffix(&gtk::Image::builder().icon_name("object-select-symbolic").tooltip_text("Downloaded").build());
+            r.add_suffix(&gtk::Image::builder().icon_name("object-select-symbolic").tooltip_text("Downloaded").css_classes(["done"]).build());
         } else {
             let b = gtk::Button::builder().icon_name("folder-download-symbolic").tooltip_text("Download").valign(gtk::Align::Center).build();
             b.add_css_class("flat");
@@ -765,14 +812,14 @@ fn tracking_panel(ctx: &Ctx, content: &gtk::Box, m: &Value, trackers: &[Value], 
         return;
     }
     let heading = gtk::Label::builder().label("Tracking").xalign(0.0).build();
-    heading.add_css_class("heading");
+    heading.add_css_class("eyebrow");
     content.append(&heading);
     let list = boxed_list();
     let update = |ctx: &Ctx, record: i64, field: &'static str, value: Value| {
         let c = ctx.clone();
         ctx.run(
             move |cl| cl.gql(&format!("mutation($r:Int!,$v:{}){{updateTrack(input:{{recordId:$r,{field}:$v}}){{trackRecord{{id}}}}}}", match field { "status" => "Int", "lastChapterRead" => "Float", "startDate" | "finishDate" => "LongString", "private" => "Boolean", _ => "String" }), json!({"r": record, "v": value})),
-            move |_| c.toast("[OK] Tracker updated"),
+            move |_| c.toast("Tracker updated"),
         );
     };
     for t in &records {
@@ -949,7 +996,7 @@ fn confirm_migrate(ctx: &Ctx, picker: &adw::Dialog, old: &Value, new_id: i64, ti
             picker.close();
             ctx3.nav.pop();
             open(&ctx3, new_id);
-            ctx3.toast(if keep_old { "[OK] Copied" } else { "[OK] Migrated" });
+            ctx3.toast(if keep_old { "Copied" } else { "Migrated" });
         });
     });
     ask.present(Some(&ctx.window));
@@ -1368,5 +1415,28 @@ mod tag_tests {
     fn cleans_and_dedupes_tags() {
         let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(super::clean_tags(v(&["Magic", "theme:magic", "theme:martial_arts", "format:adaptation", "", "Action"])), v(&["Magic", "Martial arts", "Adaptation", "Action"]));
+    }
+}
+
+/// A cover colour turned into a quiet button fill: halfway to the Prussian accent, 40% toward its grey, then scaled
+/// so its luma is at most 72/255.
+fn muted_ink([r, g, b]: [u8; 3]) -> [u8; 3] {
+    let luma = |c: [f64; 3]| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    // Halfway to the design's Prussian accent bg (#3A5A7A) first, so a series only tints the one quiet accent.
+    let c = [(r as f64 + 58.0) / 2.0, (g as f64 + 90.0) / 2.0, (b as f64 + 122.0) / 2.0];
+    let y = luma(c);
+    let c = c.map(|v| v + (y - v) * 0.4);
+    let k = (72.0 / luma(c).max(1.0)).min(1.0);
+    c.map(|v| (v * k).round().clamp(0.0, 255.0) as u8)
+}
+
+#[cfg(test)]
+mod muted_tests {
+    #[test]
+    fn muted_ink_is_dark_enough_for_light_text() {
+        for c in [[255, 255, 255], [40, 60, 255], [255, 220, 0], [10, 10, 10]] {
+            let [r, g, b] = super::muted_ink(c);
+            assert!(0.299 * r as f64 + 0.587 * g as f64 + 0.114 * b as f64 <= 72.5, "{c:?}");
+        }
     }
 }

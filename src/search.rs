@@ -1,6 +1,6 @@
 //! Multi-source fan-out (Komikku global search, feed, migration search): one `fetchSourceManga` per source, results
 //! rendered per source as a horizontal strip of covers as they arrive.
-use crate::{Ctx, arr, card, context_menu, details, s, scrolled};
+use crate::{Ctx, arr, context_menu, details, s, scrolled};
 use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
@@ -117,7 +117,8 @@ pub fn toggle_library(ctx: &Ctx, id: i64, in_library: bool, done: impl FnOnce(bo
 pub fn manga_card(ctx: &Ctx, m: &Value, src: &Value, pick: Option<Pick>) -> gtk::Widget {
     let id = m["id"].as_i64().unwrap_or(0);
     let in_lib = Rc::new(Cell::new(m["inLibrary"] == true));
-    let w = card(ctx, &s(&m["title"]), &s(&m["thumbnailUrl"]), in_lib.get().then(|| "♥".into()));
+    // "In library" as the tile's meta line (words, not a symbol badge).
+    let w = crate::cover_card(ctx, &s(&m["title"]), &s(&m["thumbnailUrl"]), None, in_lib.get().then_some("In library"), None);
     let click = gtk::GestureClick::new();
     let (c, mm, sv) = (ctx.clone(), m.clone(), src.clone());
     click.connect_released(move |g, _, _, _| {

@@ -18,7 +18,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     bar.append(&clear);
     let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
     let local_title = gtk::Label::builder().label("Local files").xalign(0.0).margin_top(12).build();
-    local_title.add_css_class("heading");
+    local_title.add_css_class("eyebrow");
     let local = boxed_list();
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
     body.append(&bar);
@@ -43,7 +43,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
             let (list, c2, q, again) = (list.clone(), ctx.clone(), search.text().to_lowercase(), self_ref.borrow().clone());
             let cleared_all = ctx.pref(CLEARED, "0").parse::<i64>().unwrap_or(0);
             ctx.run(
-                |c| c.gql("{chapters(filter:{lastReadAt:{greaterThan:\"0\"}},order:[{by:LAST_READ_AT,byType:DESC}],first:500){nodes{id name lastPageRead pageCount isRead lastReadAt manga{id title meta{key value}}}}}", json!({})),
+                |c| c.gql("{chapters(filter:{lastReadAt:{greaterThan:\"0\"}},order:[{by:LAST_READ_AT,byType:DESC}],first:500){nodes{id name lastPageRead pageCount isRead lastReadAt manga{id title thumbnailUrl meta{key value}}}}}", json!({})),
                 move |v| {
                     while let Some(w) = list.first_child() {
                         list.remove(&w);
@@ -69,13 +69,18 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
                         if fmt("%Y-%m-%d") != day {
                             day = fmt("%Y-%m-%d");
                             let h = gtk::Label::builder().label(fmt("%A, %e %B %Y")).xalign(0.0).margin_top(6).build();
-                            h.add_css_class("heading");
+                            h.add_css_class("eyebrow");
                             list.append(&h);
                             group = boxed_list();
                             list.append(&group);
                         }
-                        let progress = if ch["isRead"] == true { "[OK] read".to_string() } else { crate::page_progress(&ch["lastPageRead"], &ch["pageCount"]) };
-                        let r = row(&format!("{title} — {}", s(&ch["name"])), &format!("{} · {progress}", fmt("%H:%M")));
+                        let progress = if ch["isRead"] == true { "Read".to_string() } else { crate::page_progress(&ch["lastPageRead"], &ch["pageCount"]) };
+                        let r = row(&format!("{title} · {}", s(&ch["name"])), &format!("{} · {progress}", fmt("%H:%M")));
+                        let pic = crate::thumb(&c2, &s(&ch["manga"]["thumbnailUrl"]), 32, 48, gtk::ContentFit::Cover);
+                        pic.add_css_class("cover");
+                        pic.set_overflow(gtk::Overflow::Hidden);
+                        pic.set_valign(gtk::Align::Center);
+                        r.add_prefix(&pic);
                         r.set_activatable(true);
                         let (c, cid) = (c2.clone(), ch["id"].as_i64().unwrap_or(0));
                         r.connect_activated(move |_| details::read_chapter(&c, mid, cid));

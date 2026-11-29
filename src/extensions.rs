@@ -21,6 +21,7 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
     let refresh = gtk::Button::builder().icon_name("view-refresh-symbolic").tooltip_text("Refresh repositories").build();
     let sfw = gtk::ToggleButton::builder().label("18+").tooltip_text("Show 18+ extensions").active(ctx.pref("md.ext.show_nsfw", "true") == "true").build();
     let update_all = gtk::Button::builder().label("Update all").tooltip_text("Update every extension with a pending update").build();
+    update_all.add_css_class("suggested-action"); // the view's one primary action; disabled when nothing needs it
     let install_file = gtk::Button::builder().icon_name("document-open-symbolic").tooltip_text("Install extension from an APK file").build();
     let bar = crate::wrap_bar(6);
     let icons = crate::icon_group(&[sfw.upcast_ref(), install_file.upcast_ref(), refresh.upcast_ref()]);
@@ -31,7 +32,7 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
     let note = gtk::Label::builder().xalign(0.0).wrap(true).build();
     note.add_css_class("dim-label");
     let repos_title = gtk::Label::builder().label("Repositories").xalign(0.0).margin_top(12).build();
-    repos_title.add_css_class("heading");
+    repos_title.add_css_class("eyebrow");
     let repos = boxed_list();
     let add = adw::EntryRow::builder().title("Add repository index URL (…/index.pb or …/index.min.json)").show_apply_button(true).build();
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
@@ -41,9 +42,12 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
 
     let data: Rc<RefCell<Vec<Value>>> = Rc::default();
     let render: Rc<dyn Fn()> = {
-        let (ctx, data, list, search, show, lang, note, sfw) = (ctx.clone(), data.clone(), list.clone(), search.clone(), show.clone(), lang.clone(), note.clone(), sfw.clone());
+        let (ctx, data, list, search, show, lang, note, sfw, update_all) = (ctx.clone(), data.clone(), list.clone(), search.clone(), show.clone(), lang.clone(), note.clone(), sfw.clone(), update_all.clone());
         Rc::new(move || {
             list.remove_all();
+            let pending = data.borrow().iter().filter(|e| e["hasUpdate"] == true).count();
+            update_all.set_sensitive(pending > 0);
+            update_all.set_label(&if pending > 0 { format!("Update all ({pending})") } else { "Update all".into() });
             let disabled = pref_list(&ctx, DISABLED_REPOS);
             let q = search.text().to_lowercase();
             let l = lang.selected_item().and_downcast::<gtk::StringObject>().map(|s| s.string().to_string()).filter(|_| lang.selected() > 0);
@@ -63,18 +67,28 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
             note.set_text(&if matching.len() > LIMIT { format!("{} matches, showing the first {LIMIT}. Refine the search.", matching.len()) } else { format!("{} extensions", matching.len()) });
             for e in matching.into_iter().take(LIMIT) {
                 let pkg = s(&e["pkgName"]);
-                let mut flags = vec![];
+                // Status uses words in tinted pills (Quiet Atelier chips & badges), not trailing subtitle text.
+                let mut pills: Vec<(&str, &str, &str)> = vec![];
                 match s(&e["contentWarning"]).as_str() {
-                    "NSFW" => flags.push("18+"),
-                    "MIXED" => flags.push("may contain 18+"),
+                    "NSFW" => pills.push(("18+", "neutral", "Adult content")),
+                    "MIXED" => pills.push(("18+ mixed", "neutral", "May contain adult content")),
                     _ => {}
                 }
                 if e["isObsolete"] == true {
-                    flags.push("obsolete — no longer in its repository");
+                    pills.push(("Obsolete", "err", "No longer in its repository"));
+                }
+                if e["hasUpdate"] == true {
+                    pills.push(("Update", "warn", "A newer version is available"));
                 }
                 // Extensions are third-party executable code: show package, version and origin (SPEC §16.1).
-                let sub = format!("{pkg} · v{} · {} · {}{}", s(&e["versionName"]), s(&e["lang"]), s(&e["extensionStore"]["name"]), if flags.is_empty() { String::new() } else { format!(" · [WARN] {}", flags.join(", ")) });
+                let sub = format!("{pkg} · v{} · {} · {}", s(&e["versionName"]), s(&e["lang"]).to_uppercase(), s(&e["extensionStore"]["name"]));
                 let r = row(&s(&e["name"]), &sub);
+                for (word, kind, tip) in pills {
+                    let l = gtk::Label::builder().label(word).tooltip_text(tip).valign(gtk::Align::Center).build();
+                    l.add_css_class("status-pill");
+                    l.add_css_class(kind);
+                    r.add_suffix(&l);
+                }
                 let icon = crate::thumb(&ctx, &s(&e["iconUrl"]), 32, 32, gtk::ContentFit::Contain);
                 r.add_prefix(&icon);
                 let mut buttons: Vec<(&str, &str)> = vec![];
@@ -87,9 +101,11 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
                     buttons.push(("Install", "install"));
                 }
                 for (label, op) in buttons {
+                    // One primary per view ("Update all"): row actions are secondary, Uninstall is flat.
                     let b = gtk::Button::builder().label(label).valign(gtk::Align::Center).build();
-                    if op != "uninstall" {
-                        b.add_css_class("suggested-action");
+                    b.add_css_class("compact");
+                    if op == "uninstall" {
+                        b.add_css_class("flat");
                     }
                     let (c, pkg, data, name) = (ctx.clone(), pkg.clone(), data.clone(), s(&e["name"]));
                     let op = op.to_string();

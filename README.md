@@ -39,8 +39,9 @@ Already use Komikku, Mihon or Tachiyomi? Go to **Settings → Backup & restore �
 
 The reader remembers its mode, direction and scaling for each series. By default, **Auto** mode picks vertical scrolling when a chapter turns out to be a webtoon strip, and single-page reading otherwise. You can change the default in **Settings → Reader**, or per series with the *Mode* menu on its page.
 
-- **Vertical scroll:** as you reach the end of a chapter, the next one loads below it, so you can keep scrolling. *[END] No next chapter* marks the last one.
-- **Double page:** the cover stays on its own and wide spreads are shown alone, so pages always pair correctly.
+- **Vertical scroll:** as you reach the end of a chapter, the next one loads below it, so you can keep scrolling. *End of the series · no next chapter* marks the last one.
+- **Double page:** the cover stays on its own and wide spreads are shown alone, so pages always pair correctly. Turn on **Page flip** (display menu, or Settings → Reader) to have spreads turn like a book's pages: the corner lifts as the page turns, hovering near a page's outer corner peeks at the next spread, and dragging a page turns it by hand (let go past the middle to turn it, before that to drop it back). The flip duration is adjustable next to the toggle.
+- **Enhance pages:** sharpening (contrast adaptive sharpening, as in MPV's CAS shader) and Anime4K-style line darkening, each with its own strength. Toggle and tune it in the display menu or Settings → Reader.
 - **Click zones:** click the left or right third of a page to turn it (respecting reading direction), click the middle to hide or show the top and bottom bars (also in vertical scroll; the choice is remembered), and double-click for fullscreen. While hidden, move the pointer to the top or bottom edge to bring them back over the page.
 
 | Key | Action |
@@ -51,8 +52,8 @@ The reader remembers its mode, direction and scaling for each series. By default
 | Mouse drag | Scroll through a webtoon chapter; in paged modes pan a zoomed page, or swipe sideways to turn the page |
 | `Backspace` · `Page Up` | Scroll up a screen, then go back |
 | `Home` / `End` | First / last page |
-| `]` or `N` / `[` or `P` | Next / previous chapter |
-| `A` | Autoscroll on/off · `,` / `.` slower / faster |
+| `]` or `N` / `[` | Next / previous chapter |
+| `P` or `A` | Play / pause autoscroll · `,` / `.` slower / faster |
 | `M` | Cycle reading mode |
 | `D` | Flip reading direction |
 | `+` / `-` / `0` | Zoom in / out / reset |
@@ -70,7 +71,7 @@ Log in under **Settings → Trackers**. AniList, MyAnimeList, Kitsu, MangaUpdate
 
 ## Appearance
 
-Two themes: **Night shift** (dark, the default) and **Newsprint** (light), or follow your system setting (**Settings → Appearance**). The interface is square and type-led, so the artwork is what stands out.
+Two themes: **Paper** (light) and **Charcoal** (dark). By default the app follows your system setting; you can pick one in **Settings → Appearance**. Warm matte grounds and a single quiet accent keep the covers and pages in front. The reader has its own surfaces (Paper, Lamp, Charcoal, Blackout) in its display menu.
 
 ## Your data
 

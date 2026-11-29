@@ -9,8 +9,8 @@
 **Reader:** Native Rust manga renderer + Foliate integration  
 **Optional external reader:** Zathura  
 **Database:** SQLite  
-**Status:** Architecture proposal / pre-implementation specification  
-**Specification date:** November 26, 2026
+**Status:** Implemented (single-crate prototype, ~12.6k lines of Rust). §1–§27 are the original design; what the app does today is in **§28 Current capabilities** and the implementation-status log after it.  
+**Specification date:** November 26, 2026 (status updated November 29, 2026)
 
 ---
 
@@ -464,7 +464,7 @@ Persistent user data must never live inside the AppImage.
 ```text
                             TSUKIYO   
                        Native Linux Client
-                       Rust + GTK4 + Relm4
+                       Rust + GTK4 + Libadwaita
                                 |
              +------------------+------------------+
              |                  |                  |
@@ -481,7 +481,8 @@ Persistent user data must never live inside the AppImage.
            Manga Domain    Reader Manager   Persistence
                 |               |               |
                 |               |               v
-                |               |             SQLite
+                |               |      Suwayomi meta +
+                |               |       config.toml
                 |               |
                 |        +------+------+
                 |        |             |
@@ -549,19 +550,18 @@ The frontend must not implement individual manga websites.
 |---|---|---|
 | Language | Rust | Main application |
 | UI | GTK4 | Desktop interface |
-| UI framework | Relm4 | GTK application architecture |
+| UI framework | ~~Relm4~~ plain gtk-rs + libadwaita-rs | GTK application architecture |
 | Styling | GTK CSS | Themes and presentation |
-| Async | Tokio / GLib integration | Background operations |
-| HTTP | reqwest | Backend communication |
-| GraphQL | Generated or typed client | Suwayomi API |
-| Database | SQLite | Frontend persistence |
-| ORM | SQLx or rusqlite | Database access |
+| Async | GLib (`gio::spawn_blocking`), no Tokio | Background operations |
+| HTTP | ureq (rustls only for AniList) | Backend communication |
+| GraphQL | Hand-written queries, results as `serde_json::Value` | Suwayomi API |
+| Database | None in the frontend (Suwayomi + `config.toml`, ADR-008) | Frontend persistence |
 | Serialization | serde | Data conversion |
-| Logging | tracing | Application logs |
-| Manga archives | zip + libarchive | Archive reading |
-| Images | image / GdkPixbuf | Decoding and rendering |
+| Logging | stderr + backend log, redacted diagnostics export | Application logs |
+| Manga archives | zip + libarchive (compress-tools) | Archive reading |
+| Images | gdk::Texture (GdkPixbuf loaders), imagesize for header checks | Decoding and rendering |
 | Image cache | Custom LRU cache | Memory management |
-| Ebook | foliate-js | Ebook rendering |
+| Ebook | foliate-js in WebKitGTK 6 (webkit6) | Ebook rendering |
 | External reader | Zathura | Optional document viewer |
 | Backend | Suwayomi Server | Manga sources |
 | JVM | Bundled JRE | Backend runtime |
@@ -1108,6 +1108,24 @@ Keyboard:
 | Esc | Exit fullscreen / reader |
 
 All controls should be configurable.
+
+**Implemented defaults** (`config::ACTIONS`; override per action in `~/.config/tsukiyo/shortcuts.toml`, e.g. `next = space Page_Down`):
+
+| Key | Action |
+|---|---|
+| → / ← | Turn page, direction-aware |
+| Space · Page Down / Backspace · Page Up | Next / previous screen, then page |
+| ↓ · j / ↑ · k | Smooth scroll (~1/6 screen), turning at a page edge |
+| Home / End | First / last page |
+| F · F11 | Fullscreen |
+| + · = / − / 0 | Zoom in / out / reset (webtoon width cap in vertical mode) |
+| Esc | Exit fullscreen / reader |
+| ] · N / [ | Next / previous chapter |
+| M | Cycle reading mode |
+| D | Flip reading direction |
+| O · Return | Show / hide bars |
+| A · P | Play / pause autoscroll; `,` / `.` slower / faster |
+| C | Display menu |
 
 ## 9.8 Reader state
 
@@ -2313,9 +2331,102 @@ Once that works, the rest of the project becomes a conventional desktop applicat
 - AppImage packaging: https://docs.appimage.org/packaging-guide/
 - AppImage architecture: https://docs.appimage.org/reference/architecture.html
 
-## Implementation status (2026-11-26)
+---
 
-Implemented in `src/` (single crate, about 3.9k lines) and verified against Suwayomi v2.4.2373:
+# 28. Current capabilities (2026-11-29)
+
+A one-place summary of what the app does today. Details, verification notes and dates are in the implementation-status log below.
+
+## 28.1 Shell and backend
+
+- One GTK4/libadwaita window with tabs: Library, Updates, Browse, Downloads, History, Extensions, Settings, plus a "More" menu (Downloaded only, Incognito mode, Statistics). App ID `io.github.tsukiyo.Tsukiyo`.
+- Spawns or reuses the bundled Suwayomi Server (v2.4.2373) on loopback, single-instance lock, readiness wait, SIGTERM → SIGKILL shutdown, stops it on TERM/INT/HUP. Optional basic-auth password and remote access.
+- Responsive from 360 px wide upward; one shared narrow breakpoint; toolbars wrap instead of forcing a minimum width.
+- Quiet Atelier visual design: Paper (light) and Charcoal (dark) themes following the system, custom accent colour, bundled Geist, Geist Mono and Literata fonts.
+- Opens local files passed on the command line (and remembers recent files).
+
+## 28.2 Library, updates and history
+
+- Grid (auto columns, optional cap, cover-only) or list view; unread, downloaded and language badges; continue button (left or right).
+- Categories (create, rename, reorder, delete, hide from library, include in updates/downloads, default), hidden entries, merged entries (`md.merged`).
+- "Filter & sort" popover: read state, downloaded, source, language, status, tracked/not tracked, SFW/NSFW; sorts by title, unread, recently added, recently read, total/latest chapter, update check, fetch date, random and custom drag-and-drop order, either direction.
+- Search syntax with quotes and exclusions; Ctrl+F; selection mode with bulk actions; duplicate check when adding.
+- Library update (all, per category, cancel), Updates tab grouped by day and series, "To be updated" list, update-error list with migrate, notifications with cover.
+- History: one entry per series, grouped by day, search, remove and clear.
+- Statistics page; Downloaded-only mode; Incognito mode (no progress or history writes).
+
+## 28.3 Browse, search and extensions
+
+- Per-source popular / latest / search with dynamic source filters, paging, recent and saved searches, pinned sources, source preferences, bulk add to library.
+- Global search across all installed sources (6 requests in flight) and a Feed of latest updates from chosen sources.
+- AniList recommendations.
+- Extensions: repositories (add, remove, enable/disable), install, update, "Update all", uninstall, install from APK file, 18+ toggle, search, trust and compatibility warnings.
+- Migration: search every source in a language, choose what transfers (chapters, categories, tracking, settings), Migrate or Copy, range selection.
+
+## 28.4 Series details
+
+- Cover (viewer, save, copy, panorama covers shown whole), cover-tinted primary button, collapsible description, tag links that open a search, Copy link, Edit info (`md.edit.*`).
+- Chapter list with per-series Filter / Sort / Display dialog, scanlator filter, chapter-order toggle, "Continue ch.N" (resumes the saved scroll position), selection mode (read, bookmark, download, delete, mark previous), Download next 1/5/10/25.
+- Per-chapter download, bookmark, open with Zathura, export CBZ, reveal in file manager, copy path.
+- Per-series reading-mode override; tracking panel (status, score, chapters, start/finish dates, private, refresh, bind); two-way tracker sync.
+- Banner + spinner while chapters load from the source, Retry on failure or timeout.
+
+## 28.5 Manga reader
+
+- Modes: Auto (vertical for webtoon strips, remembered per series), single page, double page (cover and spread aware), vertical scroll that appends the next chapter.
+- RTL/LTR; fit width (default), page, height, original; zoom and pan; webtoon width cap; mode, direction and scaling remembered per series.
+- **Page flip** (double page, opt-in): spreads turn like book pages with a lifting corner, hover near an outer corner peeks at the next spread, drag a page to turn it by hand (past the spine turns, before it drops back); adjustable duration (150–2000 ms, default 600).
+- **Enhance pages** (opt-in, CPU, at decode time): contrast adaptive sharpening (CAS) and Anime4K-style line darkening, each with a strength.
+- Display menu: brightness, grayscale, sepia, invert, background (theme, smart page-edge colour, black, gray, white), crop borders, rotate wide pages, split wide pages, keep screen on, save page, copy page.
+- Input: tap zones (thirds, L-shape, Kindle-ish, edges, disabled; invertable), middle click hides the bars (remembered), edge hover brings them back, double-click fullscreen, drag/swipe, smooth keyboard scrolling, autoscroll with speed slider, configurable keys (§9.7).
+- Chapter navigation can skip read, filtered or duplicate chapters. Animated page transitions (toggle).
+- LRU decoded-page cache (default 12) with configurable next/previous preload (default 3/1).
+- Progress stored in Suwayomi (page and scroll position); tracker progress pushed after read-state changes; KOReader progress pulled on open and pushed on close.
+- Local files: CBZ, ZIP, CBR/RAR (incl. RAR5), CB7, CBT and image directories, natural sort, archive-bomb and dimension guards.
+
+## 28.6 Ebook reader
+
+- EPUB, MOBI, AZW3 and FB2 through vendored foliate-js in WebKitGTK over a private `md://` scheme; book scripts and remote loads blocked by CSP.
+- TOC, bookmarks, saved position, font, font size, line height, width, theme, paginated or scrolled flow.
+
+## 28.7 Settings and sync
+
+- Sections: General (appearance), Library, Reader, Tracking, Data, Server.
+- Trackers (MyAnimeList, AniList, Kitsu, MangaUpdates and others Suwayomi offers) with OAuth via a loopback callback or username/password.
+- SyncYomi sync with "Sync now"; KOReader sync (account, conflict strategy); OPDS.
+- Backup and restore (validated first, lists missing sources and trackers; restores Komikku/Mihon backups), automatic backups.
+- Server settings table: library update restrictions and metadata refresh, download options (CBZ, auto-download limit, re-uploads), network (KCEF, FlareSolverr, SOCKS proxy), local source folder, debug logs, clear cookies, optional server update check, reset, password protection.
+- Cache clearing and a redacted diagnostics export.
+
+## 28.8 Packaging and tooling
+
+- `packaging/appimage/build.sh` builds a ~294 MB Type 2 AppImage with the bundled JRE and Suwayomi; `docker-build.sh` for an Ubuntu 24.04 baseline (not yet run).
+- `scripts/download-backend.sh` (pinned backend + JRE), `scripts/run-backend.sh` (backend alone), `scripts/install-desktop.sh` (build the AppImage and install a per-user launcher).
+- Unit tests across 12 modules (`cargo test`); `tests/backend/compat.py` extension compatibility check (results in `docs/compatibility-report.md`). Dev hooks: `MD_SIZE=WxH`, `MD_MEASURE=1`, reader dev actions `key:<name>` / `drag:<dx>:<dy>`.
+
+## 28.9 Actual repository layout
+
+```text
+src/         main (shell, tabs, More menu), backend (process + GraphQL), config (config.toml, prefs, keymap),
+             library, updates, browse, search (global search, feed), details, chapters (filter/sort/display),
+             migrate, downloads, history, extensions, settings, stats, oauth, reader (manga), pages (archives),
+             ebook (foliate-js bridge), theme
+resources/   style.css, fonts/, foliate-js/ (vendored), reader/ (reader.html, bridge.js)
+packaging/   appimage/ (AppRun, build.sh, docker-build.sh, desktop entry, icon)
+scripts/     download-backend.sh, run-backend.sh, install-desktop.sh
+tests/       backend/compat.py
+docs/        SPEC.md, compatibility-report.md, TODO.md (planned AI upscaling)
+```
+
+## 28.10 Planned
+
+- AI super-resolution upscaling for manga and manhwa (ncnn-vulkan Real-CUGAN / Real-ESRGAN / waifu2x first). Design in `docs/TODO.md`.
+
+---
+
+## Implementation status (2026-11-26, updated through 2026-11-29)
+
+Implemented in `src/` (single crate, about 3.9k lines at first, ~12.6k now) and verified against Suwayomi v2.4.2373:
 
 - **Backend.** Spawn or reuse the backend, flock single instance, loopback bind, readiness wait, SIGTERM shutdown with a SIGKILL fallback, and the backend is stopped when the app gets TERM/INT/HUP (§6.1). `config.toml` sets port, `remote_access` and `jvm_max_heap` (§6.2).
 - **Library.** Grid and list views, categories, source, language and read-state filters, hidden manga, sorting, search, library update (§8).
@@ -2327,7 +2438,7 @@ Implemented in `src/` (single crate, about 3.9k lines) and verified against Suwa
 - **Other screens.** Downloads (queue, retry, reorder, disk usage), History, Extensions (repositories, install/update/uninstall, warnings), and Settings (reader defaults, categories, trackers, backend settings, backup/restore, cache, redacted diagnostics export) (§13, §14, §16.5).
 - **Trackers.** OAuth login completes automatically through a loopback callback, and progress is pushed with `trackProgress` after read-state changes. Verified with a real AniList account (§9.9, OBJ-11).
 - **UX pass (2026-11-26).**
-  - Reader: continuous vertical reading appends the next chapter, with "[END] No next chapter" at the end of the series. Autoscroll (A; `,`/`.` change speed) has a speed slider. "Auto" reading mode switches to vertical for webtoon strips and remembers it per series. Fit and direction controls hide in vertical mode. Chapter navigation moved to labeled bottom-bar buttons, so Back stands alone.
+  - Reader: continuous vertical reading appends the next chapter, with "End of the series · no next chapter" at the end of the series. Autoscroll (A; `,`/`.` change speed) has a speed slider. "Auto" reading mode switches to vertical for webtoon strips and remembers it per series. Fit and direction controls hide in vertical mode. Chapter navigation moved to labeled bottom-bar buttons, so Back stands alone.
   - Details: a Tracking panel edits tracker status, score and chapters read, or binds a tracker. There is a per-series reading-mode override, a chapter-order toggle, "Continue ch.N", and Esc for back.
   - Library: sort direction toggle and Ctrl+F.
 - **Komikku chapter parity (2026-11-27).** `src/chapters.rs`: a per-series Filter / Sort / Display dialog with these parts:
@@ -2408,7 +2519,7 @@ Implemented in `src/` (single crate, about 3.9k lines) and verified against Suwa
 - **UX declutter (2026-11-27).**
   - Details: the description collapses to a 3-line preview with More/Less. Markdown links and runs of blank lines are tidied. Tags are one wrapping line of links (`theme:magic` → "Magic", duplicates dropped), showing the first 8 then "+N more". Tracker panels start folded. Together these put the chapter list on the first screen.
   - Library: one toolbar row. Filters, source, language and sort moved into a "Filter & sort" popover whose label counts the active filters. The search syntax moved to a tooltip.
-  - Settings: split into sections (General, Library, Reader, Tracking & sync, Data, Server) instead of one long scroll.
+  - Settings: split into sections (General, Library, Reader, Tracking, Data, Server) instead of one long scroll.
   - Fixes:
     - Thumbnails in Updates, migration, recommendations and extensions use a fixed-size helper (`thumb`). A bare Picture grew to full cover size whenever its row had room.
     - The hidden library selection bar no longer sets the window's minimum width.
@@ -2431,6 +2542,11 @@ Implemented in `src/` (single crate, about 3.9k lines) and verified against Suwa
   - Cover grids default to as many columns as fit: 14 at 2560 px instead of GTK's default 7 (Browse) or the old fixed 10 (Library). Settings → Library still caps them, with 0 meaning auto.
   - Icon buttons in wrapping toolbars are grouped (`icon_group`), so narrow tiles use fewer rows. Search fields keep a usable minimum width.
   - The Settings server-update check asks GitHub, which rate-limits it (HTTP 403). It's now optional; before, it failed the whole request and showed an error toast at startup. Debug builds also print every error toast to stderr.
+- **Page flip, page enhancement and key changes (2026-11-29).**
+  - Double-page "Page flip" (Settings → Reader or display menu): a `Fold` sheet over the spine animated with `adw::TimedAnimation`, the corner rising mid-turn and the new facing page printed on its back. Hovering within 64 px of an outer corner peeks (lift up to 34 px). Dragging a page turns it when released past the spine, otherwise it settles back. Only used when both spreads are two pages that fit the view; otherwise a plain swap. Duration `md.reader.page_flip_ms` (default 600).
+  - "Enhance pages": CPU CAS sharpening plus Anime4K-style line darkening applied in the decode worker after crop/rotate (`md.reader.enhance`, `_sharpen` default 50%, `_darken` default 30%).
+  - Resizing rescales the pan offset so a zoomed page keeps its position.
+  - `P` now plays/pauses autoscroll (with `A`); previous chapter is `[` only.
 - **AppImage.** `packaging/appimage/build.sh` produces a 294 MB Type 2 AppImage. Verified on the host (Arch, glibc 2.44):
   - The backend starts from the bundled JRE inside the image mount, with no system Java.
   - Data goes to `~/.local/share/tsukiyo`.
@@ -2439,7 +2555,31 @@ Implemented in `src/` (single crate, about 3.9k lines) and verified against Suwa
 
   linuxdeploy-plugin-gtk is replaced by a direct schema install, because it breaks on GTK ≥ 4.20. The build finishes with no appimagetool warnings (permissions, `.DirIcon`). The Ubuntu 24.04 baseline build (`docker-build.sh`) has not been run.
 
-- **Visual design.** The app follows the Inkwright design system (claude.ai artifact `HwknCFVuLstpR86xUh6UJA`). `src/theme.rs` holds both themes, Night shift (default) and Newsprint, generated from its color tokens. They are exposed as libadwaita CSS variables and `@define-color` names. `resources/style.css` applies the component rules: radius 0, 2px ruled controls, hard-offset shadows, plate-cyan focus, proof red only for errors and destructive actions, mono metadata, and a halftone cover placeholder. Archivo and IBM Plex Mono are bundled and registered with fontconfig at startup, with no network use. Lucide icons are not bundled; Adwaita symbolic icons stand in.
+- **Visual design (redesign started 2026-11-29).** The app follows the Quiet Atelier design system (claude.ai artifact `TUXv5d9jQ4Pzro4cutgafG`), replacing Inkwright. `src/theme.rs` holds both themes, Paper (light) and Charcoal (dark), which follow the system by default. They are generated from the Color board's tokens and exposed as libadwaita CSS variables and `@define-color` names (`qa_*`). `resources/style.css` applies the component rules:
+  - Paper, not glass: warm matte grounds, no pure white or black.
+  - One quiet accent (Prussian blue) for the primary action, progress and focus (2 px ring, keyboard only).
+  - Hairline rules instead of boxes; shadows (rule + soft shade) only on popovers, menus, toasts and the reader's floating bars.
+  - 8 px buttons and fields (36 px high), 12 px cards and popovers, 6 px chips and badges, 3 px covers with a faint inner edge.
+  - 120–200 ms cross-fades, no slides.
+  - Literata for titles, folios and chapter numbers; Geist for the interface; Geist Mono for code. All three are bundled and registered with fontconfig, with no network use.
+
+  Done (checked against every board of the canvas: Overview, Color, Typography, Space/shape/motion, Components, GTK tokens, Library, Reader):
+  - Header: brand mark, text section tabs (34 px, current one in the well) with an unread-updates count pill after "Updates"; Settings is a gear that opens its own page. Below 780 sp the tabs move to the bottom bar (which shows the same count as a badge).
+  - Library: "Continue reading" cards; category chips with counts (shown when the library has categories); cover tiles with monogram placeholder, progress rule, title and "Ch. 48 · 12 unread"; hover puts the tile in the well; 24 px page margin (16 when narrow); a segmented Grid / List control and a "Ctrl F" hint in the search field, as on the Library board.
+  - Details: status pill tinted by meaning (Ongoing sage, On hiatus ochre, Cancelled brick), outlined tag chips that open a search, the cover-tinted primary button pulled toward the Prussian accent and muted.
+  - Chapter rows: 56 px, Geist 13/600 number column, read rows in Text 2, the chapter in progress in accent-soft with an accent number and italic folio, a sage downloaded mark.
+  - Reader: floating raised bars capped at 920 px and centred, a mode chip ("Double · Right to left"), an italic folio page count. Surfaces Paper, Lamp, Charcoal, Blackout: the bars take Charcoal materials over dark surfaces and Paper over light ones, dark surfaces dim the page to 86% and Lamp warms it.
+  - Motion: page settle is a 200 ms ease-out fade (--t-page). Adw animations jump to their end when the desktop turns animations off, so reduced motion gets a plain swap, and so does page flip. Measured on a downloaded chapter: opacity 0.73 at 60 ms and 1.00 by 300 ms with animations on, 1.00 throughout with them off (`MD_NO_ANIM=1`, the same `gtk-enable-animations` setting the desktop changes); the page-flip fold is still running at 300 ms of its 600 ms turn with animations on and never appears with them off.
+  - Settings: a section sidebar beside the page on wide windows (hairline between), compact icon tabs when narrow; "Tracking & sync" is now "Tracking" so no tab label truncates. The page is rebuilt on each open, so it uses a breakpoint bin rather than the shared window breakpoint.
+  - Extensions: 18+, obsolete and update status as tinted pills instead of subtitle text; "Update all (N)" is the view's one primary action (disabled when nothing is pending), row actions are compact secondary buttons, Uninstall is flat.
+  - Browse: segmented Sources / Global search / Feed control at the page's left margin, 24 px margins (16 narrow), tiles say "In library" as their meta line instead of a heart badge.
+  - Downloads, History: 32×48 covers on rows, failures in brick with a text Retry, an empty-queue row. Updates, History, Downloads, Extensions and Settings group headings use the caps section label.
+  - Terminal-style stamps from Inkwright (`[OK]`, `[ERR]`, `[IDLE]`, `[WARN]`, `[END]`) replaced with plain words, including the OAuth callback page.
+  - Segmented controls (stack switchers), banners (well), toasts (10 px, accent action), menus and popovers follow the Components board.
+  - Ebook themes recoloured to Paper, Charcoal and Lamp.
+  - Narrow widths: every tab checked at 400 px on Broadway (`MD_MEASURE=1` reports nothing wider than the window), and the header checked at 790 px on a floated Hyprland window.
+
+  - Ebooks read in Literata by default: the WebKit web process can't see fonts registered in the app process, so `md://app/fonts/` serves the two bundled Literata files (nothing else) and the book stylesheet loads them with `@font-face`. Checked with a test EPUB on a machine without Literata installed (system serif is Noto Serif): the text renders in Literata, including its "Th" ligature and italic.
 
 Deviations from the original text, all chosen to cut code:
 

@@ -4,18 +4,24 @@ import './foliate-js/view.js'
 const post = (type, data = {}) => window.webkit.messageHandlers.md.postMessage(JSON.stringify({ type, ...data }))
 // Book documents never run scripts or load remote resources (SPEC §16).
 const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src blob: data: md:; script-src 'none'; style-src blob: data: md: 'unsafe-inline'"/>`
-// Inkwright tokens: dark = paper-1/ink (Night shift), light = paper-2/ink (Newsprint).
-const THEMES = { light: ['#faf9f5', '#0e0e0d'], dark: ['#161615', '#edeae2'], sepia: ['#f4ecd8', '#5b4636'] }
+// Quiet Atelier reader surfaces: light = Paper, dark = Charcoal, sepia = Lamp; [background, text, link].
+const THEMES = { light: ['#EBE8E1', '#2B2925', '#3A5A7A'], dark: ['#1C1B19', '#DAD4C8', '#93AECB'], sepia: ['#E8DEC9', '#3E3427', '#3A5A7A'] }
 
 const view = document.createElement('foliate-view')
 document.body.append(view)
 
-const css = s => `
+// Literata (the design system's reading face) comes from the app over md://, since the web process can't see fonts
+// the app registered.
+const FACES = `
+  @font-face { font-family: "Literata"; font-style: normal; font-weight: 200 900; src: url("md://app/fonts/Literata.ttf"); }
+  @font-face { font-family: "Literata"; font-style: italic; font-weight: 200 900; src: url("md://app/fonts/Literata-Italic.ttf"); }`
+const family = f => f === 'Literata' ? '"Literata", serif' : f
+const css = s => `${FACES}
   html { color-scheme: ${s.theme === 'dark' ? 'dark' : 'light'}; }
   html, body { background: ${THEMES[s.theme][0]} !important; color: ${THEMES[s.theme][1]} !important; }
-  body { font-family: ${s.font} !important; font-size: ${s.fontSize}% !important; }
+  body { font-family: ${family(s.font)} !important; font-size: ${s.fontSize}% !important; }
   p, li, blockquote, dd { line-height: ${s.lineHeight} !important; }
-  a:link { color: ${s.theme === 'dark' ? 'lightblue' : 'inherit'}; }
+  a:link { color: ${THEMES[s.theme][2]}; }
   pre { white-space: pre-wrap !important; }`
 
 const flatten = (items, depth = 0) => (items ?? []).flatMap(i => [{ label: i.label?.trim() ?? '', href: i.href, depth }, ...flatten(i.subitems, depth + 1)])

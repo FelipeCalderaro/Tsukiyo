@@ -234,7 +234,7 @@ fn review(ctx: &Ctx, mangas: Vec<Value>, targets: Vec<Value>, done: Rc<dyn Fn()>
                 },
                 move |failed: usize| {
                     d2.close();
-                    c2.toast(if failed == 0 { format!("[OK] {} {n} series", if keep_old { "Copied" } else { "Migrated" }) } else { format!("[ERR] {failed} of {n} failed") });
+                    c2.toast(if failed == 0 { format!("{} {n} series", if keep_old { "Copied" } else { "Migrated" }) } else { format!("{failed} of {n} failed") });
                     done();
                 },
             );

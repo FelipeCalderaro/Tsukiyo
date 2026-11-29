@@ -1,149 +1,266 @@
-/* Inkwright design system for Tsukiyo. Colors come from @define-color tokens set in theme.rs (two themes).
-   Square and ruled: radius-0 everywhere, 2px rules enclose controls, 1px hairlines separate, hard shadows only.
-   Proof red only for errors/destructive/active; plate-cyan for focus and selection. */
-
-* { border-radius: 0; }
+/* Quiet Atelier design system for Tsukiyo. Colors come from @define-color tokens set in theme.rs (Paper / Charcoal).
+   Paper, not glass: warm matte grounds. One quiet accent (Prussian blue) for the next thing to do, the current page
+   and focus. Rules over boxes: hairlines and spacing group content; shadows only for things that float.
+   Settle, don't slide: 120–200 ms cross-fades, cubic-bezier(0.2, 0, 0, 1), no bounce. */
 
 window, dialog, popover, .background {
-  font-family: "Archivo", "Arial Narrow", sans-serif;
+  font-family: "Geist", "Noto Sans CJK JP", sans-serif;
   font-size: 14px;
 }
 
-/* ---- type */
-.mono, .numeric { font-family: "IBM Plex Mono", monospace; font-feature-settings: "tnum"; }
-.heading, preferencesgroup .heading, .eyebrow {
-  font-family: "IBM Plex Mono", monospace; font-size: 11px; font-weight: 500; letter-spacing: 0.08em;
-  text-transform: uppercase; color: @ink_2;
+/* ---- type: Literata for what you read, Geist for what you operate */
+.serif { font-family: "Literata", "Noto Serif CJK JP", serif; }
+.title-1 { font-family: "Literata", "Noto Serif CJK JP", serif; font-size: 40px; font-weight: 400; letter-spacing: -0.01em; }
+.title-2 { font-family: "Literata", "Noto Serif CJK JP", serif; font-size: 28px; font-weight: 500; }
+.title-3 { font-family: "Literata", "Noto Serif CJK JP", serif; font-size: 21px; font-weight: 500; }
+.title-4 { font-size: 17px; font-weight: 600; }
+.heading { font-size: 14px; font-weight: 600; }
+.caption { font-size: 12px; font-weight: 500; font-feature-settings: "tnum"; }
+/* section labels only — never on buttons or titles */
+.eyebrow, .caption-heading, preferencesgroup label.heading {
+  font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: @qa_text2;
 }
-.title-1 { font-size: 32px; font-weight: 800; font-stretch: expanded; letter-spacing: -0.01em; text-transform: uppercase; }
-.title-2, .title-3, .title-4 { font-weight: 700; font-stretch: semi-expanded; }
+.numeric { font-feature-settings: "tnum"; }
+.mono, .monospace { font-family: "Geist Mono", monospace; font-feature-settings: "tnum"; }
+.folio { font-family: "Literata", serif; font-style: italic; font-size: 13px; font-feature-settings: "tnum"; color: @qa_text2; }
 statuspage > scrolledwindow > viewport > box > clamp > box > .title {
-  font-size: 56px; font-weight: 800; font-stretch: expanded; text-transform: uppercase; letter-spacing: -0.015em;
+  font-family: "Literata", "Noto Serif CJK JP", serif; font-size: 40px; font-weight: 400; letter-spacing: -0.01em;
 }
-.dim-label, row .subtitle, statuspage .description { color: @ink_2; opacity: 1; }
-row .subtitle { font-family: "IBM Plex Mono", monospace; font-size: 12px; font-feature-settings: "tnum"; }
-row .title { font-weight: 600; }
-.error { color: @proof_text; font-family: "IBM Plex Mono", monospace; }
-selection { background-color: alpha(@plate_cyan, 0.35); }
-link { color: @accent_color; }
+.dim-label, row .subtitle, statuspage .description { color: @qa_text2; opacity: 1; }
+row .subtitle { font-size: 12px; font-weight: 500; font-feature-settings: "tnum"; }
+row .title { font-weight: 550; }
+.error { color: @qa_brick; }
+selection { background-color: @qa_accent_soft; color: @qa_text; }
+link { color: @qa_accent; }
+link:hover { color: @qa_text; }
 
-/* ---- buttons (Button) */
+/* ---- buttons: 36 px, 8 px corners; hover mixes 8% text into the fill, press 14% */
 button {
-  font-size: 13px; font-weight: 700; font-stretch: semi-expanded; letter-spacing: 0.04em; text-transform: uppercase;
-  background: @paper_2; color: @ink; border: 2px solid @rule_strong; box-shadow: none; min-height: 28px;
-  transition: transform 90ms linear, box-shadow 90ms linear, background-color 0ms;
+  min-height: 36px; border-radius: 8px; padding: 0 14px; font-weight: 500;
+  background: @qa_well; color: @qa_text; border: none; box-shadow: none;
+  transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1), color 120ms cubic-bezier(0.2, 0, 0, 1);
 }
-button:hover { transform: translate(-2px, -2px); box-shadow: 3px 3px 0 0 @ink; background-color: @paper_2; }
-button:active, button:checked:active { transform: none; box-shadow: none; }
-button:focus-visible { outline: 2px solid @plate_cyan; outline-offset: 2px; }
-button.suggested-action { background: @ink; color: @on_ink; border-color: @ink; }
-button.destructive-action { background: @proof; color: @on_proof; border-color: @proof; }
-button:disabled { background: transparent; color: @ink_3; border-style: dashed; border-color: @ink_3; box-shadow: none; transform: none; }
-/* ghost: flat buttons and header bar chrome */
-button.flat, headerbar button, splitbutton.flat > button, menubutton.flat > button, row button.flat {
-  background: transparent; border-color: transparent;
+button:hover { background-color: mix(@qa_well, @qa_text, 0.08); }
+button:active { background-color: mix(@qa_well, @qa_text, 0.14); }
+button.image-button { padding: 0; min-width: 36px; }
+button.suggested-action { background: @qa_accent_bg; color: @qa_accent_fg; font-weight: 550; }
+button.suggested-action:hover { background: mix(@qa_accent_bg, @qa_accent_fg, 0.08); }
+button.suggested-action:active { background: mix(@qa_accent_bg, @qa_accent_fg, 0.14); }
+/* destructive is soft, never a red slab; the confirm dialog carries the weight */
+button.destructive-action { background: @qa_brick_soft; color: @qa_brick; font-weight: 550; }
+button.destructive-action:hover { background: mix(@qa_brick_soft, @qa_brick, 0.10); }
+button:disabled { background: @qa_well; color: @qa_edge; }
+button.flat, headerbar button:not(.suggested-action):not(.destructive-action), splitbutton.flat > button,
+menubutton.flat > button, row button.flat {
+  background: transparent; color: @qa_text2;
 }
-button.flat:hover, headerbar button:hover, row button.flat:hover { transform: none; box-shadow: none; background: @paper_3; }
-headerbar button.suggested-action { background: @ink; border-color: @ink; }
-button:checked { background: @ink; color: @on_ink; border-color: @ink; }
+button.flat:hover, headerbar button:not(.suggested-action):not(.destructive-action):hover, row button.flat:hover,
+menubutton.flat > button:hover { background: @qa_well; color: @qa_text; }
+button:checked, menubutton > button:checked, button.flat:checked { background: @qa_well; color: @qa_text; }
+*:focus-visible { outline: 2px solid @qa_accent; outline-offset: 2px; }
+button:focus-visible { outline: 2px solid @qa_accent; outline-offset: 2px; }
 
-/* view switcher = Segmented: mono labels, selected option is an ink block */
-viewswitcher button { border: 2px solid transparent; }
-viewswitcher button { padding: 0 6px; }
-viewswitcher button label { font-family: "IBM Plex Mono", monospace; font-size: 11px; font-weight: 500; letter-spacing: 0; text-transform: uppercase; }
-viewswitcher button:hover { transform: none; box-shadow: none; background: @paper_3; }
-viewswitcher button:checked { background: @ink; color: @on_ink; }
-viewswitcherbar { background: @paper_1; border-top: 1px solid @rule; }
-
-/* dropdowns share the control border */
-dropdown > button, combobox > box > button { min-height: 28px; }
-dropdown > button label, row.combo .subtitle { text-transform: none; font-stretch: normal; letter-spacing: 0; font-weight: 500; }
-
-/* ---- fields (Field) */
-entry, spinbutton:not(.vertical), searchbar entry {
-  background: @paper_2; color: @ink; border: 2px solid @rule_strong; box-shadow: none; outline: none; min-height: 28px;
+/* view switcher = section tabs: text, 34 px, current one sits in the well */
+viewswitcher button { min-height: 34px; border-radius: 8px; padding: 0 10px; background: transparent; color: @qa_text2; }
+viewswitcher button label { font-weight: 500; }
+viewswitcher button image { color: @qa_text2; }
+viewswitcher button:hover { background: @qa_well; color: @qa_text; }
+viewswitcher button:checked { background: @qa_well; color: @qa_text; }
+viewswitcher button:checked label { font-weight: 600; }
+viewswitcher button:checked image { color: @qa_text; }
+indicatorbin > indicator, viewswitcher indicatorbin badge, indicatorbin > badge {
+  background: @qa_accent_soft; color: @qa_accent; border-radius: 5px; font-size: 11px; font-weight: 600;
 }
-entry:focus-within, spinbutton:focus-within { border-color: @plate_cyan; box-shadow: 0 0 0 1px @plate_cyan; outline: none; }
-entry placeholder, entry > text > placeholder { color: @ink_3; }
+viewswitcherbar { background: @qa_window; border-top: 1px solid @qa_rule; }
+viewswitcherbar button { background: transparent; padding: 0 2px; min-height: 48px; }
+viewswitcherbar button label { font-size: 11px; font-weight: 500; }
+viewswitcherbar button:checked { background: @qa_well; }
+viewswitcherbar button:checked label { font-weight: 600; }
+/* segmented control: buttons in a well, the current one raised on a hairline */
+stackswitcher { background: @qa_well; border-radius: 10px; padding: 3px; }
+stackswitcher button { min-height: 30px; padding: 0 10px; border-radius: 7px; background: transparent; color: @qa_text2; font-size: 13px; }
+stackswitcher button:hover { background: transparent; color: @qa_text; }
+stackswitcher button:checked { background: @qa_raised; color: @qa_text; font-weight: 550; box-shadow: 0 0 0 1px @qa_rule; }
+
+dropdown > button, combobox > box > button { min-height: 36px; }
+dropdown > button label, row.combo .subtitle { font-weight: 500; }
+
+/* ---- fields: view fill, edge hairline, accent ring on focus */
+entry, spinbutton:not(.vertical), searchbar entry, searchentry {
+  min-height: 36px; border-radius: 8px; background: @qa_view; color: @qa_text;
+  border: 1px solid @qa_edge; box-shadow: none; outline: none;
+}
+entry:focus-within, spinbutton:focus-within, searchentry:focus-within {
+  border-color: @qa_accent; outline: 2px solid alpha(@qa_accent, 0.35); outline-offset: 1px;
+}
+entry placeholder, entry > text > placeholder, searchentry > text > placeholder { color: @qa_text2; }
 row.entry, row.spin { background: transparent; }
-/* inside a spin row the number is plain text; only its −/+ buttons are controls */
-row.spin spinbutton, row.spin spinbutton:focus-within { background: transparent; border: none; box-shadow: none; }
-row.spin spinbutton > text { font-family: "IBM Plex Mono", monospace; font-feature-settings: "tnum"; }
-row.entry:focus-within { box-shadow: inset 0 0 0 2px @plate_cyan; outline: none; }
+row.spin spinbutton, row.spin spinbutton:focus-within { background: transparent; border: none; outline: none; box-shadow: none; }
+row.spin spinbutton > text { font-feature-settings: "tnum"; }
+row.entry:focus-within { outline: 2px solid @qa_accent; outline-offset: -2px; }
 
-/* ---- panels and lists (Panel / Table) */
+/* ---- lists: view surface, hairline rules, 12 px corners on boxed groups */
 .boxed-list, list.boxed-list, preferencesgroup .boxed-list {
-  background: @paper_1; border: none; border-top: 2px solid @ink; box-shadow: none;
+  background: @qa_view; border-radius: 12px; border: none; box-shadow: 0 0 0 1px @qa_rule;
 }
-.boxed-list > row { border-bottom: 1px solid @rule; }
+.boxed-list > row { border-bottom: 1px solid @qa_rule; }
 .boxed-list > row:last-child { border-bottom: none; }
-row.activatable:hover, .navigation-sidebar > row:hover { background: @paper_3; }
-row:focus-visible { outline: 2px solid @plate_cyan; outline-offset: -2px; }
-headerbar { background: @paper_1; box-shadow: inset 0 -1px @rule; }
+list, listview, columnview { background: @qa_view; }
+row.activatable:hover, .navigation-sidebar > row:hover { background: @qa_well; }
+row:selected { background: @qa_accent_soft; color: @qa_text; }
+row:focus-visible { outline: 2px solid @qa_accent; outline-offset: -2px; }
+headerbar { background: @qa_window; box-shadow: inset 0 -1px @qa_rule; min-height: 52px; }
+headerbar .title { font-weight: 600; }
+separator { background: @qa_rule; min-width: 1px; min-height: 1px; }
+scrollbar slider { background: alpha(@qa_text, 0.25); border-radius: 999px; }
 
-/* ---- cards and covers (PageTile) */
-.card { background: @paper_2; border: 2px solid @rule_strong; box-shadow: none; }
-/* halftone placeholder: the brand's one pattern, behind covers until they load */
-.halftone { background-color: @paper_2; background-image: radial-gradient(circle, @rule 28%, transparent 30%); background-size: 8px 8px; }
-flowboxchild { padding: 2px; }
-flowboxchild > box > overlay.card { transition: transform 90ms linear, box-shadow 90ms linear; }
-flowboxchild:hover > box > overlay.card { transform: translate(-2px, -2px); box-shadow: 3px 3px 0 0 @ink; }
-flowboxchild:focus-visible > box > overlay.card { outline: 2px solid @plate_cyan; outline-offset: 2px; }
-flowboxchild:hover, flowboxchild:selected { background: none; }
+/* chapter rows: 56 px; unread in Text at 550, read drops to Text 2 at 400; in progress takes accent-soft */
+row.chapter { min-height: 56px; }
+row.chapter.read .title { color: @qa_text2; font-weight: 400; }
+row.chapter.reading { background: @qa_accent_soft; }
+row.chapter.reading:hover { background: mix(@qa_accent_soft, @qa_text, 0.05); }
+/* number column: Geist 13 / 600, tabular; accent on the chapter in progress, Text 2 at 500 once read */
+label.chapter-num { font-size: 13px; font-weight: 600; font-feature-settings: "tnum"; min-width: 40px; }
+row.chapter.reading label.chapter-num, row.chapter.reading label.folio { color: @qa_accent; }
+row.chapter.read label.chapter-num { color: @qa_text2; font-weight: 500; }
+image.done { color: @qa_sage; }
+row.failed .subtitle { color: @qa_brick; }
 
-/* status stamps (Tag) — unread count is information, not alarm: ink block, never proof */
-.badge { font-family: "IBM Plex Mono", monospace; font-size: 11px; font-weight: 600; letter-spacing: 0.1em;
-  background: @ink; color: @on_ink; padding: 2px 6px; font-feature-settings: "tnum"; }
-.tag-ok { color: @phosphor; } .tag-warn { color: @flag_text; } .tag-err { color: @proof_text; } .tag-run { color: @plate_cyan; }
+/* ---- cards and covers: 2:3, 3 px corners, a faint inner edge to seat art on paper */
+.card { background: @qa_raised; border-radius: 12px; box-shadow: 0 0 0 1px @qa_rule; }
+overlay.cover, .cover { border-radius: 3px; background: @qa_well; box-shadow: inset 0 0 0 1px @qa_cover_edge; }
+/* placeholder behind covers until they load; missing art becomes a monogram */
+.halftone { background-color: @qa_well; border-radius: 3px; }
+label.cover-initial { font-family: "Literata", "Noto Serif CJK JP", serif; font-size: 44px; color: @qa_text2; }
+label.cover-title { font-size: 14px; font-weight: 550; }
+label.cover-meta { font-size: 12px; color: @qa_text2; font-feature-settings: "tnum"; }
+/* cover hover: the tile sits in the well (8 px inset, 10 px corners) */
+flowbox.covers > flowboxchild { padding: 8px; border-radius: 10px; transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1); }
+flowbox.covers > flowboxchild:hover { background: @qa_well; }
+flowboxchild { border-radius: 6px; }
+flowboxchild:focus-visible > box > overlay.cover { outline: 2px solid @qa_accent; outline-offset: 2px; }
+flowboxchild:selected { background: none; }
 
-/* ---- floating surfaces: hard offset, no blur */
-popover > contents, popover.menu > contents {
-  background: @paper_2; border: 2px solid @rule_strong; box-shadow: 6px 6px 0 0 @shadow_float; padding: 6px;
+/* the signature: a 2 px progress rule under each cover, accent for read, rule for the rest */
+progressbar.progress-rule, progressbar.progress-rule > trough, progressbar.progress-rule > trough > progress { min-width: 0; }
+progressbar.progress-rule > trough { min-height: 2px; background: @qa_rule; border-radius: 1px; }
+progressbar.progress-rule > trough > progress { min-height: 2px; background: @qa_accent; border-radius: 1px; }
+
+/* badges: sit on covers and rows; information, not alarm */
+.badge {
+  font-size: 12px; font-weight: 600; font-feature-settings: "tnum"; padding: 1px 6px; min-height: 18px;
+  border-radius: 6px; background: @qa_raised; color: @qa_accent;
 }
-popover > arrow { background: @paper_2; border: 2px solid @rule_strong; }
-popover.menu modelbutton { min-height: 28px; padding: 0 12px; }
-popover.menu modelbutton:hover { background: @paper_3; }
-dialog.floating > sheet, window.dialog, messagedialog {
-  background: @paper_2; border: 2px solid @rule_strong; box-shadow: 6px 6px 0 0 @shadow_float;
+.tag-ok { color: @qa_sage; } .tag-warn { color: @qa_ochre; } .tag-err { color: @qa_brick; } .tag-run { color: @qa_accent; }
+.pill-ok { background: @qa_sage_soft; color: @qa_sage; border-radius: 6px; padding: 2px 8px; }
+.pill-warn { background: @qa_ochre_soft; color: @qa_ochre; border-radius: 6px; padding: 2px 8px; }
+.pill-err { background: @qa_brick_soft; color: @qa_brick; border-radius: 6px; padding: 2px 8px; }
+
+/* ---- floating surfaces: raised, hairline, one soft shade */
+popover > contents, popover.menu > contents {
+  background: @qa_raised; border-radius: 12px; padding: 6px;
+  box-shadow: 0 0 0 1px @qa_rule, 0 12px 32px @qa_shade;
+}
+popover > arrow { background: @qa_raised; border: 1px solid @qa_rule; }
+popover.menu modelbutton { min-height: 36px; padding: 0 10px; border-radius: 6px; }
+popover.menu modelbutton:hover { background: @qa_well; }
+popover.menu separator { margin: 4px 0; }
+dialog.floating > sheet, window.dialog, messagedialog, alertdialog > sheet {
+  background: @qa_raised; border-radius: 12px; box-shadow: 0 0 0 1px @qa_rule, 0 12px 32px @qa_shade;
 }
 toast {
-  background: @paper_2; color: @ink; border: 2px solid @rule_strong; box-shadow: 6px 6px 0 0 @shadow_float;
-  font-family: "IBM Plex Mono", monospace; font-size: 12px;
+  background: @qa_raised; color: @qa_text; border-radius: 10px; font-size: 14px; min-height: 44px;
+  box-shadow: 0 0 0 1px @qa_rule, 0 12px 32px @qa_shade;
 }
-tooltip, tooltip.background { background: @ink; color: @on_ink; font-family: "IBM Plex Mono", monospace; font-size: 11px; box-shadow: none; }
+/* banner for in-page work: well fill, 8 px corners */
+banner > revealer > widget { background: @qa_well; color: @qa_text; }
+tooltip, tooltip.background {
+  background: @qa_raised; color: @qa_text; border-radius: 6px; font-size: 12px;
+  box-shadow: 0 0 0 1px @qa_rule, 0 4px 12px @qa_shade;
+}
 
-/* ---- progress (Meter): ink cells on paper-3, never red */
-progressbar > trough { background: @paper_3; min-height: 8px; border: none; }
-progressbar > trough > progress { background: @ink; min-height: 8px; }
-scale > trough { background: @paper_3; min-height: 4px; }
-scale > trough > highlight { background: @ink; }
-scale > trough > slider { background: @ink; border: 2px solid @paper_0; min-width: 14px; min-height: 14px; box-shadow: none; }
-switch { border: 2px solid @rule_strong; background: @paper_3; }
-switch:checked { background: @plate_cyan; border-color: @plate_cyan; }
-switch > slider { background: @ink; box-shadow: none; }
-check, radio { border: 2px solid @rule_strong; background: @paper_2; }
-check:checked, radio:checked { background: @plate_cyan; border-color: @plate_cyan; color: @on_cyan; }
-spinner { color: @plate_cyan; }
+/* ---- progress, sliders, toggles: full corners */
+progressbar > trough { background: @qa_rule; min-height: 4px; border-radius: 999px; border: none; }
+progressbar > trough > progress { background: @qa_accent; min-height: 4px; border-radius: 999px; }
+scale > trough { background: @qa_rule; min-height: 4px; border-radius: 999px; }
+scale > trough > highlight { background: @qa_accent; border-radius: 999px; }
+scale > trough > slider {
+  background: @qa_raised; min-width: 18px; min-height: 18px; border-radius: 999px; margin: -7px;
+  box-shadow: 0 0 0 1px @qa_edge, 0 1px 3px @qa_shade;
+}
+switch { border-radius: 999px; background: @qa_rule; border: none; }
+switch:checked { background: @qa_accent_bg; }
+switch > slider { background: @qa_raised; border-radius: 999px; box-shadow: 0 1px 2px @qa_shade; }
+check, radio { border: 1px solid @qa_edge; background: @qa_view; }
+check { border-radius: 4px; }
+check:checked, radio:checked { background: @qa_accent_bg; border-color: @qa_accent_bg; color: @qa_accent_fg; }
+spinner { color: @qa_accent; }
 
-/* ---- reader: the page is the hero */
-.reader { background: @paper_0; }
+/* ---- reader: the page is the hero; bars float over it */
+.reader { background: @qa_window; }
+.reader-bar {
+  background: @qa_raised; border-radius: 12px; padding: 6px; margin: 12px;
+  box-shadow: 0 0 0 1px @qa_rule, 0 12px 32px @qa_shade;
+}
+.reader-bar label.reader-title { font-size: 14px; font-weight: 600; }
+.reader-bar label.reader-sub { font-size: 12px; font-weight: 500; color: @qa_text2; font-feature-settings: "tnum"; }
+toolbarview.reader-chrome > revealer > windowhandle, toolbarview.reader-chrome > revealer > box { background: transparent; box-shadow: none; }
 
 /* ---- selection, chips, active filters */
-/* picked card (Browse/Library selection mode): plate-cyan frame, like focus */
-.picked overlay.card, overlay.card.picked { outline: 3px solid @plate_cyan; outline-offset: 2px; }
-.picked label { color: @plate_cyan; }
-/* saved-search chip: compact mono tag-like button */
-button.chip { font-family: "IBM Plex Mono", monospace; font-size: 11px; font-weight: 500; letter-spacing: 0.04em; min-height: 24px; padding: 0 8px; }
-/* a control whose filter is in effect: cyan rule (selection colour), never proof red */
-button.accent { border-color: @plate_cyan; box-shadow: inset 0 0 0 1px @plate_cyan; }
-/* stack switcher = Segmented, same as the view switcher */
-stackswitcher button { font-family: "IBM Plex Mono", monospace; font-size: 11px; font-weight: 500; letter-spacing: 0.04em; }
-/* "continue reading" stamp on library covers */
-button.continue { min-height: 24px; min-width: 24px; padding: 0 6px; background: @ink; color: @on_ink; border-color: @ink; }
+.picked overlay.cover, overlay.cover.picked { outline: 2px solid @qa_accent; outline-offset: 2px; }
+.picked label.cover-title { color: @qa_accent; }
+/* filter chips toggle (accent-soft when on) */
+button.chip { min-height: 30px; padding: 0 10px; border-radius: 6px; font-size: 13px; font-weight: 500; background: @qa_well; color: @qa_text; }
+button.chip:checked { background: @qa_accent_soft; color: @qa_accent; font-weight: 550; }
+/* a control whose filter is in effect */
+button.accent { background: @qa_accent_soft; color: @qa_accent; }
+/* "continue reading" on library covers */
+button.continue { min-height: 28px; min-width: 28px; padding: 0 8px; border-radius: 6px; background: @qa_accent_bg; color: @qa_accent_fg; }
 
+/* continue-reading cards on the library */
+box.continue-card { background: @qa_view; border-radius: 12px; padding: 14px; box-shadow: 0 0 0 1px @qa_rule; }
+box.continue-card label.continue-title { font-family: "Literata", "Noto Serif CJK JP", serif; font-size: 19px; font-weight: 500; }
 
 /* details: tag line and collapsed description */
-label.tags { font-family: "IBM Plex Mono", monospace; font-size: 0.85em; color: @ink_2; }
-label.tags link { color: @ink; text-decoration: none; }
-label.description { color: @ink_2; }
-button.small-link { min-height: 0; padding: 0 4px; font-size: 0.85em; }
+label.tags { font-size: 13px; color: @qa_text2; }
+label.tags link { color: @qa_accent; text-decoration: none; }
+label.description { color: @qa_text2; }
+button.small-link { min-height: 0; padding: 0 4px; font-size: 0.9em; background: transparent; color: @qa_accent; }
+
+/* brand mark in the header */
+label.brand { font-family: "Literata", serif; font-size: 16px; font-weight: 500; }
+toolbarview.reader-chrome > revealer > .top-bar, toolbarview.reader-chrome > revealer > .bottom-bar,
+toolbarview.reader-chrome .top-bar, toolbarview.reader-chrome .bottom-bar { background: transparent; box-shadow: none; }
+
+toast button { background: transparent; color: @qa_accent; font-weight: 600; min-height: 30px; border-radius: 6px; }
+toast button.circular { color: @qa_text2; }
+/* compact text button (row actions such as Retry): 30 px, 6 px corners */
+button.compact { min-height: 30px; padding: 0 12px; border-radius: 6px; font-size: 13px; font-weight: 550; }
+/* tags are outlined links that open a search */
+button.tag { min-height: 30px; padding: 0 10px; border-radius: 6px; background: transparent; color: @qa_text2;
+  box-shadow: inset 0 0 0 1px @qa_rule; font-size: 13px; font-weight: 400; }
+button.tag:hover { background: @qa_well; color: @qa_text; }
+/* status uses words, tinted by meaning */
+label.status-pill { min-height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 600; background: @qa_well; color: @qa_text2; }
+label.status-pill.ok { background: @qa_sage_soft; color: @qa_sage; }
+label.status-pill.warn { background: @qa_ochre_soft; color: @qa_ochre; }
+label.status-pill.err { background: @qa_brick_soft; color: @qa_brick; }
+/* reader mode chip in the top bar */
+label.mode-chip { min-height: 28px; padding: 0 10px; border-radius: 6px; background: @qa_well; color: @qa_text2; font-size: 12px; font-weight: 500; }
+/* text section tabs in the header, with a count pill after the label */
+button.section-tab { min-height: 34px; padding: 0 10px; background: transparent; color: @qa_text2; font-size: 14px; font-weight: 500; }
+button.section-tab:hover { background: @qa_well; color: @qa_text; }
+button.section-tab:checked { background: @qa_well; color: @qa_text; font-weight: 600; }
+label.count-pill { min-height: 18px; min-width: 18px; padding: 0 5px; border-radius: 5px; background: @qa_accent_soft; color: @qa_accent; font-size: 11px; font-weight: 600; font-feature-settings: "tnum"; }
+/* the strip behind the floating bars shows the reader surface, not a bar */
+toolbarview.reader-chrome { background: @qa_window; }
+toolbarview.reader-chrome scrolledwindow, toolbarview.reader-chrome viewport, toolbarview.reader-chrome clamp,
+toolbarview.reader-chrome windowhandle { background: transparent; box-shadow: none; }
+toolbarview.reader-chrome scrolledwindow > undershoot, toolbarview.reader-chrome scrolledwindow > overshoot { background: none; box-shadow: none; }
+/* narrow view switchers (icon over label): compact so labels don't truncate */
+viewswitcher.narrow button { padding: 0 2px; }
+viewswitcher.narrow button label { font-size: 11px; }
+/* segmented toggle group (Library Grid / List): well track, current option raised on a hairline */
+box.segmented { background: @qa_well; border-radius: 10px; padding: 3px; }
+box.segmented > button { min-height: 30px; min-width: 32px; padding: 0; border-radius: 7px; background: transparent; color: @qa_text2; }
+box.segmented > button:checked { background: @qa_raised; color: @qa_text; box-shadow: 0 0 0 1px @qa_rule; }

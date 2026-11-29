@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 const PATH: &str = "/tracker/login/oauth";
 const PAGE: &str = "<!doctype html><meta charset=utf-8><title>Tsukiyo</title>\
-<body style='font:16px monospace;background:#0e0e0d;color:#edeae2;padding:48px'>[RUN] finishing login…\
-<script>fetch('/done?u='+encodeURIComponent(location.href)).then(r=>{document.body.textContent=r.ok?'[OK] Logged in. You can close this tab.':'[ERR] Login failed, see the app.'})</script>";
+<body style='font:16px/1.5 Georgia,serif;background:#EBE8E1;color:#2B2925;padding:48px'>Finishing login…\
+<script>fetch('/done?u='+encodeURIComponent(location.href)).then(r=>{document.body.textContent=r.ok?'Logged in. You can close this tab.':'Login failed. Check the app for details.'})</script>";
 
 pub fn pct_encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
@@ -86,7 +86,7 @@ pub fn wait(listener: TcpListener, cancel: Arc<AtomicBool>) -> Result<String> {
                 return Ok(url);
             }
         } else if target.starts_with(PATH) && (target.contains("access_token=") || target.contains("code=")) {
-            let done = "<!doctype html><meta charset=utf-8><body style='font:16px monospace;background:#0e0e0d;color:#edeae2;padding:48px'>[OK] Logged in. You can close this tab.";
+            let done = "<!doctype html><meta charset=utf-8><body style='font:16px/1.5 Georgia,serif;background:#EBE8E1;color:#2B2925;padding:48px'>Logged in. You can close this tab.";
             let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{done}", done.len());
             return Ok(format!("http://127.0.0.1:{port}{target}"));
         } else if target.starts_with(PATH) {

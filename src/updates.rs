@@ -45,7 +45,8 @@ fn groups(chapters: Vec<Value>) -> Vec<(String, Vec<Vec<Value>>)> {
     out
 }
 
-pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
+/// `on_count` receives the number of unread updated chapters (the Updates tab's badge) after every refresh.
+pub fn page(ctx: &Ctx, on_count: Rc<dyn Fn(u32)>) -> (gtk::Widget, Rc<dyn Fn()>) {
     let update = gtk::Button::builder().label("Update library").tooltip_text("Check every library series for new chapters (Settings → Library sets which are skipped)").build();
     update.add_css_class("suggested-action");
     let progress = gtk::ProgressBar::builder().hexpand(true).valign(gtk::Align::Center).visible(false).build();
@@ -74,18 +75,19 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     let refresh: Rc<dyn Fn()> = {
         let (ctx, list_box, empty) = (ctx.clone(), list_box.clone(), empty.clone());
         Rc::new(move || {
-            let (list_box, c2, empty) = (list_box.clone(), ctx.clone(), empty.clone());
+            let (list_box, c2, empty, on_count) = (list_box.clone(), ctx.clone(), empty.clone(), on_count.clone());
             ctx.run(|c| c.gql(Q, json!({})), move |v| {
                 while let Some(w) = list_box.first_child() {
                     list_box.remove(&w);
                 }
                 let gs = groups(arr(&v["chapters"]["nodes"]));
+                on_count(gs.iter().flat_map(|(_, series)| series.iter().flatten()).filter(|c| c["isRead"] != true).count() as u32);
                 if gs.is_empty() {
                     list_box.append(&empty);
                 }
                 for (day, series) in gs {
                     let h = gtk::Label::builder().label(&day).xalign(0.0).build();
-                    h.add_css_class("heading");
+                    h.add_css_class("eyebrow");
                     list_box.append(&h);
                     let lb = boxed_list();
                     for chs in series {

@@ -54,6 +54,21 @@ pub struct Open {
 }
 
 // ---------------------------------------------------------------- PageView: draws 1–2 textures with fit/zoom/pan.
+/// A sheet lifted off a two-page spread (page flip, after KokonutUI). `front` is the spread it belongs to, `other` the
+/// spread it reveals (whose facing page is printed on the sheet's back); `side` +1 = right-hand sheet, -1 = left;
+/// `p` = where the sheet's outer corner (`top` or bottom) is now. `turning`: a page turn, not a hover peek.
+pub struct Fold {
+    front: Vec<gdk::Texture>,
+    other: Vec<gdk::Texture>,
+    side: f64,
+    top: bool,
+    p: (f64, f64),
+    turning: bool,
+}
+/// Hover peek: a pointer this close to an outer corner lifts it towards the pointer, by at most PEEK_MAX.
+const PEEK_ZONE: f64 = 64.0;
+const PEEK_MAX: f64 = 34.0;
+
 mod imp {
     use super::*;
     #[derive(Default)]
@@ -62,6 +77,19 @@ mod imp {
         pub fit: Cell<Fit>,
         pub zoom: Cell<Option<f64>>,
         pub pan: Cell<(f64, f64)>,
+        /// Scale of the last frame drawn, so a resize can rescale `pan` (which is in screen pixels).
+        pub drawn_scale: Cell<f64>,
+        /// Page flip: a turn in progress or a corner peek on hover.
+        pub fold: RefCell<Option<Fold>>,
+        pub fold_anim: RefCell<Option<adw::TimedAnimation>>,
+        /// Bumped per fold animation, so a superseded animation's `done` doesn't clear the new fold.
+        pub fold_gen: Cell<u32>,
+        /// The spread a peek at `side` would reveal, if page flip is on and it's loaded (set by the reader).
+        pub peek_src: RefCell<Option<Box<dyn Fn(f64) -> Option<Vec<gdk::Texture>>>>>,
+        /// Page-turn duration (ms; the reader sets it from the page-flip speed setting).
+        pub flip_ms: Cell<u32>,
+        /// Dragging a sheet: where its corner was and where the pointer was when the drag began.
+        pub drag: Cell<Option<((f64, f64), (f64, f64))>>,
     }
     #[glib::object_subclass]
     impl ObjectSubclass for PageView {
@@ -74,6 +102,10 @@ mod imp {
         fn snapshot(&self, snap: &gtk::Snapshot) {
             let obj = self.obj();
             let Some((s, widths, hmax)) = obj.layout() else { return };
+            self.drawn_scale.set(s);
+            if let Some(f) = self.fold.borrow().as_ref() {
+                return obj.draw_fold(snap, f);
+            }
             let (w, h) = (obj.width() as f64, obj.height() as f64);
             let (cw, ch) = (widths.iter().sum::<f64>() * s, hmax * s);
             let (px, py) = obj.clamped_pan();
@@ -84,6 +116,19 @@ mod imp {
                 let rect = graphene::Rect::new(x as f32, y0 as f32, (wk * s) as f32, ch as f32);
                 snap.append_scaled_texture(t, gsk::ScalingFilter::Trilinear, &rect);
                 x += wk * s;
+            }
+        }
+        // Resizing changes the fit scale; scale the pan with it so the same part of the page stays at the top-left
+        // instead of the view jumping (pan is in screen pixels).
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            self.parent_size_allocate(width, height, baseline);
+            let (old, obj) = (self.drawn_scale.get(), self.obj());
+            if let Some((s, ..)) = obj.layout_at(width as f64, height as f64) {
+                if old > 0.0 && (s - old).abs() > 1e-9 {
+                    let (px, py) = self.pan.get();
+                    self.pan.set((px * s / old, py * s / old));
+                    self.drawn_scale.set(s);
+                }
             }
         }
     }
@@ -99,18 +144,31 @@ impl PageView {
         v.set_hexpand(true);
         v.set_vexpand(true);
         v.set_focusable(true);
+        let motion = gtk::EventControllerMotion::new();
+        let w = v.downgrade();
+        motion.connect_motion(move |_, x, y| { if let Some(v) = w.upgrade() { v.hover(Some((x, y))) } });
+        let w = v.downgrade();
+        motion.connect_leave(move |_| { if let Some(v) = w.upgrade() { v.hover(None) } });
+        v.add_controller(motion);
         v
     }
 
     /// (scale, per-texture widths normalised to the tallest height, tallest height)
     fn layout(&self) -> Option<(f64, Vec<f64>, f64)> {
-        let tex = self.imp().textures.borrow();
+        self.layout_at(self.width() as f64, self.height() as f64)
+    }
+
+    fn layout_at(&self, w: f64, h: f64) -> Option<(f64, Vec<f64>, f64)> {
+        self.layout_of(&self.imp().textures.borrow(), w, h)
+    }
+
+    fn layout_of(&self, tex: &[gdk::Texture], w: f64, h: f64) -> Option<(f64, Vec<f64>, f64)> {
         if tex.is_empty() {
             return None;
         }
         let hmax = tex.iter().map(|t| t.height()).max()? as f64;
         let widths: Vec<f64> = tex.iter().map(|t| t.width() as f64 * hmax / t.height().max(1) as f64).collect();
-        let (w, h, tw) = (self.width().max(1) as f64, self.height().max(1) as f64, widths.iter().sum::<f64>());
+        let (w, h, tw) = (w.max(1.0), h.max(1.0), widths.iter().sum::<f64>());
         let s = match (self.imp().zoom.get(), self.imp().fit.get()) {
             (Some(z), _) => z,
             (None, Fit::Page) => (w / tw).min(h / hmax),
@@ -151,10 +209,280 @@ impl PageView {
 
     /// New pages. `from_end`: start panned to the bottom (going backwards). `rtl`: start at the right edge.
     fn set_pages(&self, t: Vec<gdk::Texture>, from_end: bool, rtl: bool) {
+        if self.imp().fold.borrow().as_ref().is_some_and(|f| !f.turning) {
+            self.imp().fold.borrow_mut().take(); // a peek belongs to the spread being replaced
+            if let Some(a) = self.imp().fold_anim.take() {
+                a.pause();
+            }
+        }
         *self.imp().textures.borrow_mut() = t;
         self.imp().pan.set((if rtl { f64::MAX } else { 0.0 }, if from_end { f64::MAX } else { 0.0 }));
         self.imp().pan.set(self.clamped_pan());
         self.queue_draw();
+    }
+
+    /// On-screen rects of a spread drawn centred without pan: (x, y, w, h) per texture.
+    fn rects(&self, tex: &[gdk::Texture]) -> Vec<(f64, f64, f64, f64)> {
+        let (w, h) = (self.width() as f64, self.height() as f64);
+        let Some((s, widths, hmax)) = self.layout_of(tex, w, h) else { return vec![] };
+        let (cw, ch) = (widths.iter().sum::<f64>() * s, hmax * s);
+        let (mut x, y) = ((w - cw) / 2.0, (h - ch) / 2.0);
+        widths.iter().map(|wk| { let r = (x, y, wk * s, ch); x += wk * s; r }).collect()
+    }
+
+    /// Both pages of a two-page spread fit the view (no pan), so the fold can be drawn in plain screen coordinates.
+    fn fits(&self, tex: &[gdk::Texture]) -> bool {
+        let r = self.rects(tex);
+        r.len() == 2 && r[0].2 + r[1].2 <= self.width() as f64 + 0.5 && r[0].3.max(r[1].3) <= self.height() as f64 + 0.5
+    }
+
+    /// Resting position of the outer corner of the sheet on `side`.
+    fn rest_corner(&self, tex: &[gdk::Texture], side: f64, top: bool) -> Option<(f64, f64)> {
+        let r = self.rects(tex);
+        let s = r.get(if side > 0.0 { 1 } else { 0 })?;
+        Some((if side > 0.0 { s.0 + s.2 } else { s.0 }, if top { s.1 } else { s.1 + s.3 }))
+    }
+
+    /// Animate the fold's corner along `path(t)`, t 0→1; the fold goes away when it ends.
+    fn run_fold(&self, ms: u32, easing: adw::Easing, path: impl Fn(f64) -> (f64, f64) + 'static) {
+        if let Some(a) = self.imp().fold_anim.take() {
+            a.pause();
+        }
+        let id = self.imp().fold_gen.get().wrapping_add(1);
+        self.imp().fold_gen.set(id);
+        let weak = self.downgrade();
+        let target = adw::CallbackAnimationTarget::new(move |t| {
+            if let Some(me) = weak.upgrade() {
+                if let Some(f) = me.imp().fold.borrow_mut().as_mut() {
+                    f.p = path(t);
+                }
+                me.queue_draw();
+            }
+        });
+        let anim = adw::TimedAnimation::builder().widget(self).value_from(0.0).value_to(1.0).duration(ms).easing(easing).target(&target).build();
+        let weak = self.downgrade();
+        anim.connect_done(move |_| {
+            if let Some(me) = weak.upgrade().filter(|me| me.imp().fold_gen.get() == id) {
+                me.imp().fold.borrow_mut().take();
+                me.imp().fold_anim.borrow_mut().take();
+                me.queue_draw();
+            }
+        });
+        anim.play();
+        *self.imp().fold_anim.borrow_mut() = Some(anim);
+    }
+
+    /// Turn to a new two-page spread with a page flip: the sheet on `side` (+1 right, -1 left) folds over the spine,
+    /// its corner rising off the page mid-turn, showing the new facing page on its back. A peek at that corner carries
+    /// on from where it is. Plain swap unless both spreads are two pages that fit the view.
+    fn turn(&self, t: Vec<gdk::Texture>, from_end: bool, rtl: bool, side: f64) {
+        let old = self.imp().textures.borrow().clone();
+        let peek = self.imp().fold.borrow().as_ref().filter(|f| !f.turning && f.side == side).map(|f| (f.top, f.p));
+        self.imp().drag.set(None); // a tap's click can turn the page before its drag gesture ends
+        if let Some(a) = self.imp().fold_anim.take() {
+            a.pause();
+        }
+        self.imp().fold.borrow_mut().take();
+        self.set_pages(t, from_end, rtl);
+        let new = self.imp().textures.borrow().clone();
+        let top = peek.is_some_and(|p| p.0);
+        let (true, true, Some(rest)) = (self.fits(&old), self.fits(&new), self.rest_corner(&old, side, top)) else { return };
+        let start = peek.map_or(rest, |p| p.1);
+        let r = self.rects(&old);
+        let spine = r[0].0 + r[0].2;
+        let to = (2.0 * spine - rest.0, rest.1); // the rest corner mirrored across the spine
+        let lift = r[0].3.max(r[1].3) * 0.14 * if top { 1.0 } else { -1.0 }; // a bottom corner rises, a top one dips
+        *self.imp().fold.borrow_mut() = Some(Fold { front: old, other: new, side, top, p: start, turning: true });
+        self.run_fold(self.flip_ms(), adw::Easing::EaseOutCubic, move |t| {
+            (start.0 + (to.0 - start.0) * t, start.1 + (to.1 - start.1) * t + (std::f64::consts::PI * t).sin() * lift)
+        });
+    }
+
+    /// Hover peek: near an outer corner of the sheet, lift the corner towards the pointer; elsewhere, let it settle.
+    fn hover(&self, at: Option<(f64, f64)>) {
+        let imp = self.imp();
+        if imp.fold.borrow().as_ref().is_some_and(|f| f.turning) || imp.drag.get().is_some() {
+            return;
+        }
+        let tex = imp.textures.borrow().clone();
+        let rects = self.rects(&tex);
+        let hit = at.filter(|_| self.fits(&tex)).and_then(|(x, y)| {
+            [(-1.0, true), (-1.0, false), (1.0, true), (1.0, false)]
+                .into_iter()
+                .filter_map(|(side, top)| {
+                    let c = self.rest_corner(&tex, side, top)?;
+                    let s = rects[if side > 0.0 { 1 } else { 0 }];
+                    let inside = x >= s.0 && x <= s.0 + s.2 && y >= s.1 && y <= s.1 + s.3;
+                    let d = (x - c.0).hypot(y - c.1);
+                    (inside && d < PEEK_ZONE).then_some((d, side, top, c))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(d, side, top, c)| (d, side, top, c, x, y))
+        });
+        let Some((d, side, top, c, x, y)) = hit else { return self.settle() };
+        // Same corner keeps the spread it reveals; another corner asks the reader (None: nothing to peek at).
+        let same = imp.fold.borrow().as_ref().filter(|f| f.side == side && f.top == top).map(|f| f.other.clone());
+        let Some(other) = same.or_else(|| imp.peek_src.borrow().as_ref().and_then(|f| f(side))) else { return self.settle() };
+        if let Some(a) = imp.fold_anim.take() {
+            a.pause();
+        }
+        let k = PEEK_MAX.min(d * 0.6 + 14.0);
+        let (ux, uy) = if d > 1.0 { ((x - c.0) / d, (y - c.1) / d) } else { (-side, if top { 1.0 } else { -1.0 }) };
+        let u = ux.hypot(uy);
+        *imp.fold.borrow_mut() = Some(Fold { front: tex, other, side, top, p: (c.0 + ux / u * k, c.1 + uy / u * k), turning: false });
+        self.queue_draw();
+    }
+
+    fn flip_ms(&self) -> u32 {
+        match self.imp().flip_ms.get() { 0 => 600, ms => ms }
+    }
+
+    /// Start dragging the sheet under the pointer (page flip on, the spread fits, and there's a spread behind it).
+    /// The grabbed corner (the peeked one, else the outer corner on the pointer's half) then follows the pointer.
+    /// False: not a page-flip drag (the caller pans/swipes instead).
+    fn drag_begin(&self, x: f64, y: f64) -> bool {
+        let imp = self.imp();
+        let tex = imp.textures.borrow().clone();
+        let r = self.rects(&tex);
+        if imp.fold.borrow().as_ref().is_some_and(|f| f.turning) || !self.fits(&tex) {
+            return false;
+        }
+        let side = if x < r[0].0 + r[0].2 { -1.0 } else { 1.0 };
+        let s = r[if side > 0.0 { 1 } else { 0 }];
+        if x < s.0 || x > s.0 + s.2 || y < s.1 || y > s.1 + s.3 {
+            return false;
+        }
+        let peek = imp.fold.borrow().as_ref().filter(|f| f.side == side).map(|f| (f.top, f.p, f.other.clone()));
+        let (top, p, other) = match peek {
+            Some(p) => p,
+            None => {
+                let top = y < s.1 + s.3 / 2.0;
+                let Some(other) = imp.peek_src.borrow().as_ref().and_then(|f| f(side)) else { return false };
+                let Some(c) = self.rest_corner(&tex, side, top) else { return false };
+                (top, c, other)
+            }
+        };
+        if let Some(a) = imp.fold_anim.take() {
+            a.pause();
+        }
+        *imp.fold.borrow_mut() = Some(Fold { front: tex, other, side, top, p, turning: false });
+        imp.drag.set(Some((p, (x, y))));
+        self.queue_draw();
+        true
+    }
+
+    /// Pointer moved by (dx, dy) since the drag began. False if no page-flip drag is going on.
+    fn drag_update(&self, dx: f64, dy: f64) -> bool {
+        let Some((p, _)) = self.imp().drag.get() else { return false };
+        if let Some(f) = self.imp().fold.borrow_mut().as_mut() {
+            f.p = (p.0 + dx, p.1 + dy);
+        }
+        self.queue_draw();
+        true
+    }
+
+    /// Drag released: None if it wasn't a page-flip drag; Some(Some(side)) when the corner crossed the spine (the
+    /// caller turns the page, which carries the fold on from here); Some(None) when the sheet falls back.
+    fn drag_end(&self, dx: f64, dy: f64) -> Option<Option<f64>> {
+        self.drag_update(dx, dy).then_some(())?;
+        self.imp().drag.set(None);
+        let (side, x, spine) = {
+            let f = self.imp().fold.borrow();
+            let f = f.as_ref()?;
+            let r = self.rects(&f.front);
+            (f.side, f.p.0, r.first().map_or(0.0, |s| s.0 + s.2))
+        };
+        if dx.hypot(dy) > 4.0 && (x - spine) * side < 0.0 {
+            return Some(Some(side));
+        }
+        self.settle();
+        Some(None)
+    }
+
+    /// Ease a peeked corner back down onto the page.
+    fn settle(&self) {
+        let (from, rest) = {
+            let f = self.imp().fold.borrow();
+            let Some(f) = f.as_ref().filter(|f| !f.turning) else { return };
+            if self.imp().fold_anim.borrow().is_some() {
+                return; // already settling
+            }
+            (f.p, self.rest_corner(&f.front, f.side, f.top))
+        };
+        let Some(rest) = rest else {
+            self.imp().fold.borrow_mut().take();
+            return self.queue_draw();
+        };
+        self.run_fold(self.flip_ms() * 8 / 15, adw::Easing::EaseOutQuint, move |t| (from.0 + (rest.0 - from.0) * t, from.1 + (rest.1 - from.1) * t));
+    }
+
+    /// One frame of a fold. The fold line is the perpendicular bisector between the sheet's resting corner and where
+    /// the corner is now: the sheet's front shows on the spine side of it; past it lies the flap, the sheet reflected
+    /// across the line, showing the revealed spread's facing page (mirrored onto the sheet, then reflected: so drawn
+    /// unmirrored). Clips are half-planes, done as a rect in a frame rotated onto the line.
+    fn draw_fold(&self, snap: &gtk::Snapshot, f: &Fold) {
+        let (o, n) = (self.rects(&f.front), self.rects(&f.other));
+        let Some(rest) = self.rest_corner(&f.front, f.side, f.top) else { return };
+        if o.len() != 2 || n.len() != 2 {
+            return;
+        }
+        let rect = |r: (f64, f64, f64, f64)| graphene::Rect::new(r.0 as f32, r.1 as f32, r.2 as f32, r.3 as f32);
+        let pt = |p: (f64, f64)| graphene::Point::new(p.0 as f32, p.1 as f32);
+        let tex = |s: &gtk::Snapshot, tx: &gdk::Texture, r| s.append_scaled_texture(tx, gsk::ScalingFilter::Trilinear, &rect(r));
+        let stops = |a: f32| [gsk::ColorStop::new(0.0, gdk::RGBA::new(0.0, 0.0, 0.0, a)), gsk::ColorStop::new(1.0, gdk::RGBA::new(0.0, 0.0, 0.0, 0.0))];
+        // `sheet` lifts off; `stay` is the other old page; the revealed spread shows its page `under` the sheet, and
+        // its facing page (`back`) on the sheet's back.
+        let (sheet, stay) = if f.side > 0.0 { (1, 0) } else { (0, 1) };
+        let (under, back) = (sheet, stay);
+        let (spine_o, spine_n, s) = (o[0].0 + o[0].2, n[0].0 + n[0].2, o[sheet]);
+        // The sheet stays attached at the spine: the corner can't get further from the spine's ends than the page allows.
+        let clamp = |p: (f64, f64), c: (f64, f64), r: f64| {
+            let d = (p.0 - c.0).hypot(p.1 - c.1);
+            if d > r { (c.0 + (p.0 - c.0) * r / d, c.1 + (p.1 - c.1) * r / d) } else { p }
+        };
+        let far_y = if f.top { s.1 + s.3 } else { s.1 };
+        let p = clamp(clamp(f.p, (spine_o, rest.1), s.2), (spine_o, far_y), s.2.hypot(s.3));
+        tex(snap, &f.front[stay], o[stay]);
+        let d = (rest.0 - p.0).hypot(rest.1 - p.1);
+        if d < 0.5 {
+            return tex(snap, &f.front[sheet], s);
+        }
+        let nv = ((rest.0 - p.0) / d, (rest.1 - p.1) / d);
+        let m = ((rest.0 + p.0) / 2.0, (rest.1 + p.1) / 2.0);
+        let along = |k: f64| (m.0 + nv.0 * k, m.1 + nv.1 * k);
+        let half = |keep_spine_side: bool, draw: &dyn Fn(&gtk::Snapshot)| {
+            let deg = nv.1.atan2(nv.0).to_degrees() as f32;
+            snap.save();
+            snap.translate(&pt(m));
+            snap.rotate(deg);
+            snap.push_clip(&graphene::Rect::new(if keep_spine_side { -1e5 } else { 0.0 }, -1e5, 1e5, 2e5));
+            snap.rotate(-deg);
+            snap.translate(&pt((-m.0, -m.1)));
+            draw(snap);
+            snap.pop();
+            snap.restore();
+        };
+        tex(snap, &f.other[under], n[under]);
+        half(true, &|sn| tex(sn, &f.front[sheet], s));
+        // Shadow the lifted sheet casts on the page revealed beneath it.
+        let shadow = (d * 0.15).clamp(6.0, 32.0);
+        half(false, &|sn| sn.append_linear_gradient(&rect(s), &pt(m), &pt(along(shadow)), &stops(0.28)));
+        // The flap: reflect across the fold, mirror the facing page onto the sheet, then a curl shade at the fold.
+        let (a, b, dd) = (1.0 - 2.0 * nv.0 * nv.0, -2.0 * nv.0 * nv.1, 1.0 - 2.0 * nv.1 * nv.1);
+        let k = 2.0 * (m.0 * nv.0 + m.1 * nv.1);
+        let reflect = gsk::Transform::new().matrix(&graphene::Matrix::from_2d(a, b, b, dd, k * nv.0, k * nv.1));
+        let curl = (d * 0.5).min(48.0);
+        half(true, &|sn| {
+            sn.save();
+            sn.transform(Some(&reflect));
+            sn.save();
+            sn.translate(&pt((spine_o + spine_n, 0.0)));
+            sn.scale(-1.0, 1.0);
+            tex(sn, &f.other[back], n[back]);
+            sn.restore();
+            sn.append_linear_gradient(&rect(s), &pt(m), &pt(along(curl)), &stops(0.22));
+            sn.restore();
+        });
     }
 
     fn set_fit(&self, f: Fit) {
@@ -177,6 +505,8 @@ struct R {
     pages: RefCell<Arc<Pages>>,
     cur: Cell<usize>,
     mode: Cell<Mode>,
+    /// Page indices last drawn in paged mode, to tell a page turn (and its direction) from a redraw.
+    last_shown: RefCell<Vec<usize>>,
     rtl: Cell<bool>,
     fit: Cell<Fit>,
     /// Bumped on chapter change so late loads from the previous chapter are dropped.
@@ -199,6 +529,8 @@ struct R {
     title: adw::WindowTitle,
     scale: gtk::Scale,
     page_label: gtk::Label,
+    /// "Double · Right to left" in the top bar.
+    mode_chip: gtk::Label,
     toolbar: adw::ToolbarView,
     /// Bars hidden (toggled from the middle of the page, or fullscreen): they come back over the page on hover.
     bars_hidden: Cell<bool>,
@@ -311,8 +643,9 @@ impl R {
         let crop = paged && self.ctx.pref(CROP, "false") == "true";
         let rotate = paged && self.ctx.pref(ROTATE_WIDE, "false") == "true";
         let smart = self.ctx.pref("md.reader.background", "theme") == "auto";
+        let enh = Enhance::from_prefs(&self.ctx);
         self.ctx.run(
-            move |c| Ok(pages.load(&c, i).and_then(texture).map(|t| process(t, crop, rotate)).map(|t| { let e = smart.then(|| edge_color(&t)); (t, e) }).map_err(|e| e.to_string())),
+            move |c| Ok(pages.load(&c, i).and_then(texture).map(|t| process(t, crop, rotate)).map(|t| enh.map_or(t.clone(), |e| enhance(t, e))).map(|t| { let e = smart.then(|| edge_color(&t)); (t, e) }).map_err(|e| e.to_string())),
             move |r: std::result::Result<(gdk::Texture, Option<[u8; 3]>), String>| {
                 let Some(me) = weak.upgrade() else { return };
                 if me.generation.get() != generation {
@@ -382,14 +715,26 @@ impl R {
                 let right = self.rtl.get() == (self.half.get() == 0);
                 t = vec![split_half(&t[0], right)];
             }
-            self.view.set_pages(t, from_end, self.rtl.get());
-            if let Some(e) = self.edges.borrow().get(&shown[0]) {
-                SMART_BG.with(|p| p.load_from_string(&format!(".reader {{ background: rgb({},{},{}); }}", e[0], e[1], e[2])));
+            let prev = self.last_shown.replace(shown.clone());
+            let turned = !prev.is_empty() && prev != shown;
+            let flip = turned && self.mode.get() == Mode::Double && self.ctx.pref(PAGE_FLIP, "false") == "true";
+            if flip {
+                self.view.imp().flip_ms.set(self.ctx.pref_n(PAGE_FLIP_MS, 600) as u32);
+                // Forward in LTR turns the right-hand sheet; RTL mirrors it.
+                let forward = shown[0] > prev[0];
+                self.view.turn(t, from_end, self.rtl.get(), if forward != self.rtl.get() { 1.0 } else { -1.0 });
+            } else {
+                self.view.set_pages(t, from_end, self.rtl.get());
             }
-            // Komikku page transition: a short fade-in on page turn.
-            if self.ctx.pref(ANIMATE, "true") == "true" {
+            if let Some(e) = self.edges.borrow().get(&shown[0]) {
+                SMART_BG.with(|p| p.load_from_string(&format!(".reader, toolbarview.reader-chrome {{ background: rgb({},{},{}); }}", e[0], e[1], e[2])));
+            }
+            // Quiet Atelier page settle: the new page fades up from the paper like an e-ink refresh (--t-page 200 ms,
+            // ease-out, no slide). Adw animations jump to their end when the desktop turns animations off (reduced
+            // motion), and the page flip's fold animation does the same, so both fall back to a plain swap.
+            if !flip && self.ctx.pref(ANIMATE, "true") == "true" {
                 let target = adw::PropertyAnimationTarget::new(&self.view, "opacity");
-                adw::TimedAnimation::builder().widget(&self.view).value_from(0.35).value_to(1.0).duration(140).target(&target).build().play();
+                adw::TimedAnimation::builder().widget(&self.view).value_from(0.15).value_to(1.0).duration(PAGE_SETTLE_MS).easing(adw::Easing::EaseOutCubic).target(&target).build().play();
             }
         }
         self.preload();
@@ -411,9 +756,29 @@ impl R {
         let chapter = o.chapters.get(seg.chapter).map_or(String::new(), |c| c.name.clone());
         self.title.set_title(&o.title);
         self.title.set_subtitle(&chapter);
+        let mode = match self.mode.get() { Mode::Single => "Single", Mode::Double => "Double", Mode::Vertical => "Vertical" };
+        self.mode_chip.set_label(&if self.mode.get() == Mode::Vertical { mode.to_string() } else { format!("{mode} · {}", if self.rtl.get() { "Right to left" } else { "Left to right" }) });
     }
 
     /// Komikku "split wide pages": single-page mode shows a landscape page as two halves.
+    /// The spread a page-flip peek at `side` of the view would reveal: only with page flip on, and once it's loaded.
+    fn peek_spread(&self, side: f64) -> Option<Vec<gdk::Texture>> {
+        if self.mode.get() != Mode::Double || self.ctx.pref(PAGE_FLIP, "false") != "true" {
+            return None;
+        }
+        let shown = self.shown(self.cur.get());
+        let forward = (side > 0.0) != self.rtl.get();
+        let i = if forward { shown.last()? + 1 } else { shown.first()?.checked_sub(1)? };
+        if i >= self.n() {
+            return None;
+        }
+        let mut t: Vec<gdk::Texture> = self.shown(i).iter().map(|&k| self.cached(k)).collect::<Option<_>>()?;
+        if self.rtl.get() {
+            t.reverse();
+        }
+        Some(t)
+    }
+
     fn split_active(&self) -> bool {
         self.mode.get() == Mode::Single && self.ctx.pref(SPLIT, "false") == "true" && self.ctx.pref(ROTATE_WIDE, "false") != "true" && self.is_wide(self.cur.get())
     }
@@ -498,7 +863,7 @@ impl R {
             (o.index as isize + delta, o.chapters.len() as isize)
         };
         if idx < 0 || idx >= len {
-            self.ctx.toast(if delta > 0 { "[END] No next chapter" } else { "[START] No previous chapter" });
+            self.ctx.toast(if delta > 0 { "No next chapter" } else { "This is the first chapter" });
             return;
         }
         self.save_now();
@@ -868,7 +1233,7 @@ impl R {
                 Some(c) if o.local.is_none() => (c.id, c.name.clone()),
                 _ => {
                     drop(o);
-                    let l = gtk::Label::builder().label("[END] No next chapter").margin_top(48).margin_bottom(96).build();
+                    let l = gtk::Label::builder().label("End of the series · no next chapter").margin_top(48).margin_bottom(96).build();
                     l.add_css_class("eyebrow");
                     self.vbox.append(&l);
                     *self.end_marker.borrow_mut() = Some(l.upcast());
@@ -1135,21 +1500,25 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
 
     let title = adw::WindowTitle::new(&o.title, "");
     let header = adw::HeaderBar::builder().title_widget(&title).build();
+    header.add_css_class("reader-bar"); // Quiet Atelier: the bars float over the page as raised cards
     let mode_dd = dropdown(&["Single page", "Double page", "Vertical scroll"], MODES.iter().position(|m| m.1 == mode).unwrap_or(0));
     let fit_dd = dropdown(&["Fit page", "Fit width", "Fit height", "Original size"], FITS.iter().position(|f| f.1 == fit).unwrap_or(0));
     let dir_dd = dropdown(&["Left to right", "Right to left"], rtl as usize);
     // The header's only left-side control is Back; chapter navigation lives in the bottom bar with text labels,
     // so it can't be mistaken for Back.
-    let prev_ch = gtk::Button::builder().label("‹ Prev chapter").tooltip_text("Previous chapter ([ or P)").build();
+    let prev_ch = gtk::Button::builder().label("‹ Prev chapter").tooltip_text("Previous chapter ([)").build();
     let next_ch = gtk::Button::builder().label("Next chapter ›").tooltip_text("Next chapter (] or N)").build();
     prev_ch.add_css_class("flat");
     next_ch.add_css_class("flat");
     let full = gtk::Button::builder().icon_name("view-fullscreen-symbolic").tooltip_text("Fullscreen (F)").build();
-    let auto_btn = gtk::ToggleButton::builder().icon_name("media-playback-start-symbolic").tooltip_text("Autoscroll (A; , and . change speed)").build();
+    let auto_btn = gtk::ToggleButton::builder().icon_name("media-playback-start-symbolic").tooltip_text("Autoscroll (P or A; , and . change speed)").build();
     let display = display_menu(ctx);
+    let mode_chip = gtk::Label::builder().valign(gtk::Align::Center).tooltip_text("Reading mode and direction (M, D)").build();
+    mode_chip.add_css_class("mode-chip");
     header.pack_end(&display.0);
     header.pack_end(&full);
     header.pack_end(&auto_btn);
+    header.pack_end(&mode_chip);
     // Mode, scaling and direction live at the top of the display popover, so the header fits any window width.
     if let Some(b) = display.0.popover().and_then(|p| p.child()).and_downcast::<gtk::Box>() {
         for (w, label) in [(dir_dd.upcast_ref::<gtk::Widget>(), "Direction"), (fit_dd.upcast_ref(), "Scaling"), (mode_dd.upcast_ref(), "Reading mode")] {
@@ -1164,7 +1533,7 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     let scale = gtk::Scale::builder().orientation(gtk::Orientation::Horizontal).hexpand(true).draw_value(false).build();
     scale.set_increments(1.0, 5.0);
     let page_label = gtk::Label::builder().width_chars(10).build();
-    page_label.add_css_class("mono");
+    page_label.add_css_class("folio");
     let speed = gtk::Scale::with_range(gtk::Orientation::Horizontal, 10.0, 600.0, 10.0);
     speed.set_value(ctx.pref_n("md.reader.autoscroll_speed", 80) as f64);
     speed.set_width_request(220);
@@ -1174,17 +1543,21 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     speed.add_css_class("mono");
     speed.set_visible(false);
     speed.set_tooltip_text(Some("Autoscroll speed"));
-    let bottom = gtk::Box::builder().spacing(12).margin_start(6).margin_end(12).margin_top(6).margin_bottom(6).build();
+    let bottom = gtk::Box::builder().spacing(12).build();
+    bottom.add_css_class("reader-bar");
     bottom.append(&prev_ch);
     bottom.append(&scale);
     bottom.append(&page_label);
     bottom.append(&speed);
     bottom.append(&next_ch);
-    let toolbar = adw::ToolbarView::builder().content(&stack).top_bar_style(adw::ToolbarStyle::Raised).build();
+    let toolbar = adw::ToolbarView::builder().content(&stack).top_bar_style(adw::ToolbarStyle::Flat).bottom_bar_style(adw::ToolbarStyle::Flat).build();
+    toolbar.add_css_class("reader-chrome");
     // Bars never set the reader's minimum width: in a very narrow tile they clip instead of keeping the page wide.
     let unbound = |w: &gtk::Widget| gtk::ScrolledWindow::builder().child(w).hscrollbar_policy(gtk::PolicyType::External).vscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).build();
-    toolbar.add_top_bar(&unbound(header.upcast_ref()));
-    toolbar.add_bottom_bar(&unbound(bottom.upcast_ref()));
+    // Bars float as cards at most 920 px wide, centred over the page (Quiet Atelier reader board).
+    let capped = |w: &gtk::Widget| adw::Clamp::builder().child(&unbound(w)).maximum_size(944).tightening_threshold(944).build();
+    toolbar.add_top_bar(&capped(header.upcast_ref()));
+    toolbar.add_bottom_bar(&capped(bottom.upcast_ref()));
 
     let r = Rc::new(R {
         ctx: ctx.clone(),
@@ -1192,6 +1565,7 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
         pages: RefCell::new(Arc::new(Pages::Remote(vec![]))),
         cur: Cell::new(0),
         mode: Cell::new(mode),
+        last_shown: RefCell::default(),
         rtl: Cell::new(rtl),
         fit: Cell::new(fit),
         generation: Cell::new(0),
@@ -1212,6 +1586,7 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
         title,
         scale: scale.clone(),
         page_label,
+        mode_chip: mode_chip.clone(),
         toolbar: toolbar.clone(),
         bars_hidden: Cell::new(false),
         syncing_scale: Cell::new(false),
@@ -1232,6 +1607,9 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
         paged_controls: vec![fit_dd.clone().upcast(), dir_dd.clone().upcast()],
         display_btn: display.0.clone(),
     });
+    let w = Rc::downgrade(&r);
+    *view.imp().peek_src.borrow_mut() = Some(Box::new(move |side| w.upgrade()?.peek_spread(side)));
+    view.imp().flip_ms.set(ctx.pref_n(PAGE_FLIP_MS, 600) as u32);
     view.set_fit(fit);
     view.add_css_class("reader-page");
     r.vbox.add_css_class("reader-page");
@@ -1247,16 +1625,25 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
             })
         }
     });
-    for cb in &display.3 {
+    for obj in &display.3 {
         let w = Rc::downgrade(&r);
-        cb.connect_toggled(move |_| {
+        // Re-decode with the new crop/rotate/enhance setting.
+        let redecode = move || {
             if let Some(r) = w.upgrade() {
-                // Re-decode with the new crop/rotate setting.
                 r.cache.borrow_mut().0.clear();
                 r.cache.borrow_mut().1.clear();
-                r.render(false);
+                if r.mode.get() == Mode::Vertical {
+                    r.preload(); // reloads the pages around the current one in place (heights kept, no jump)
+                } else {
+                    r.render(false);
+                }
             }
-        });
+        };
+        if let Some(cb) = obj.downcast_ref::<gtk::CheckButton>() {
+            cb.connect_toggled(move |_| redecode());
+        } else if let Some(sb) = obj.downcast_ref::<gtk::SpinButton>() {
+            sb.connect_value_changed(move |_| redecode());
+        }
     }
     // Komikku "Keep screen on" (default on).
     let inhibit = (ctx.pref(KEEP_AWAKE, "true") == "true").then(|| ctx.window.application().map(|a| a.inhibit(Some(&ctx.window), gtk::ApplicationInhibitFlags::IDLE, Some("Reading")))).flatten();
@@ -1314,14 +1701,31 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     let w = Rc::downgrade(&r);
     // Viewport width changed (window resize, tiling, first allocation): recompute page heights so pages always
     // span the column width. Checked per frame; the comparison is trivial and covers every resize path.
+    // Every page height is column width × aspect, so a resize scales the whole column by new/old width: scaling the
+    // scroll offset by the same factor keeps the same spot on screen. Applied once the layout has caught up (a larger
+    // value would be clamped to the old, shorter column).
     let last_w = Cell::new(0);
+    let keep: Cell<Option<(f64, u32)>> = Cell::new(None); // (target offset, frames waited)
     vscroll.add_tick_callback(move |_, _| {
         let Some(r) = w.upgrade() else { return glib::ControlFlow::Break };
+        let adj = r.vscroll.vadjustment();
         let cw = r.column_width() as i32;
         if cw != last_w.get() {
-            last_w.set(cw);
+            let old = last_w.replace(cw);
             if r.mode.get() == Mode::Vertical {
+                if old > 0 && !r.restoring.get() {
+                    let base = keep.get().map_or(adj.value(), |(t, _)| t); // mid-drag: chain from the pending target
+                    keep.set(Some((base * cw as f64 / old as f64, 0)));
+                }
                 r.relayout_vertical();
+            }
+        }
+        if let Some((t, n)) = keep.get() {
+            if adj.upper() - adj.page_size() + 1.0 >= t || n > 30 {
+                keep.set(None);
+                adj.set_value(t);
+            } else {
+                keep.set(Some((t, n + 1)));
             }
         }
         glib::ControlFlow::Continue
@@ -1426,10 +1830,18 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     let drag = gtk::GestureDrag::new();
     let start = Rc::new(Cell::new((0.0, 0.0)));
     let (v, st) = (view.clone(), start.clone());
-    drag.connect_drag_begin(move |_, _, _| st.set(v.clamped_pan()));
+    // With page flip on, dragging a page lifts it and its corner follows the pointer (PageView::drag_begin).
+    drag.connect_drag_begin(move |_, x, y| {
+        if !v.drag_begin(x, y) {
+            st.set(v.clamped_pan());
+        }
+    });
     let v = view.clone();
     let st2 = start.clone();
     drag.connect_drag_update(move |_, dx, dy| {
+        if v.drag_update(dx, dy) {
+            return;
+        }
         let (x, y) = st2.get();
         v.set_pan(x - dx, y - dy);
     });
@@ -1437,6 +1849,12 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     let w = Rc::downgrade(&r);
     drag.connect_drag_end(move |_, dx, dy| {
         let Some(r) = w.upgrade() else { return };
+        match r.view.drag_end(dx, dy) {
+            // The right-hand sheet turned over is the "right" action in either direction (next in LTR, previous in RTL).
+            Some(Some(side)) => return { r.action(if side > 0.0 { "right" } else { "left" }); },
+            Some(None) => return,
+            None => {}
+        }
         let (x, y) = start.get();
         r.view.set_pan(x - dx, y - dy);
         if dx.abs() > 60.0 && dx.abs() > dy.abs() * 1.5 && r.view.overflow().0 < 1.0 {
@@ -1537,6 +1955,12 @@ const HIDE_BARS: &str = "md.reader.hide_bars";
 const EDGE: f64 = 72.0;
 pub const TAP_INVERT: &str = "md.reader.tap_invert";
 pub const ANIMATE: &str = "md.reader.animate";
+/// Page settle duration (design token --t-page).
+const PAGE_SETTLE_MS: u32 = 200;
+/// Double-page mode turns spreads with a page-flip animation.
+pub const PAGE_FLIP: &str = "md.reader.page_flip";
+/// How long a page flip takes (ms).
+pub const PAGE_FLIP_MS: &str = "md.reader.page_flip_ms";
 const ROTATE_WIDE: &str = "md.reader.rotate_wide";
 
 /// Margin to crop from an RGBA buffer: rows/columns at the edges that are (almost) all the corner colour, when that
@@ -1558,6 +1982,79 @@ fn crop_box(px: &[u8], w: usize, h: usize, stride: usize) -> Option<(usize, usiz
     let right = (0..w).rev().find(|&x| !col(x, top, bottom))? + 1;
     let (cw, ch) = (right - left, bottom - top);
     (cw * 2 >= w && ch * 2 >= h && (cw < w || ch < h)).then_some((left, top, cw, ch))
+}
+
+/// Page enhancement, the kind MPV shader packs (Anime4K, CAS) apply to video, done on the CPU when a page is decoded:
+/// Contrast Adaptive Sharpening (AMD FidelityFX CAS) and Anime4K-style line darkening. Strengths 0–1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Enhance {
+    sharpen: f32,
+    darken: f32,
+}
+pub const ENHANCE: &str = "md.reader.enhance";
+pub const ENHANCE_SHARPEN: &str = "md.reader.enhance_sharpen";
+pub const ENHANCE_DARKEN: &str = "md.reader.enhance_darken";
+
+impl Enhance {
+    fn from_prefs(ctx: &Ctx) -> Option<Self> {
+        let e = Enhance { sharpen: ctx.pref_n(ENHANCE_SHARPEN, 50).min(100) as f32 / 100.0, darken: ctx.pref_n(ENHANCE_DARKEN, 30).min(100) as f32 / 100.0 };
+        (ctx.pref(ENHANCE, "false") == "true" && (e.sharpen > 0.0 || e.darken > 0.0)).then_some(e)
+    }
+}
+
+/// Apply `e` to a texture (worker thread). See `enhance_rgba`.
+fn enhance(t: gdk::Texture, e: Enhance) -> gdk::Texture {
+    let mut d = gdk::TextureDownloader::new(&t);
+    d.set_format(gdk::MemoryFormat::R8g8b8a8);
+    let (bytes, stride) = d.download_bytes();
+    let (w, h) = (t.width() as usize, t.height() as usize);
+    let out = enhance_rgba(&bytes, w, h, stride, e);
+    gdk::MemoryTexture::new(w as i32, h as i32, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(out), w * 4).upcast()
+}
+
+/// RGBA in (any stride), tightly packed RGBA out.
+/// - Sharpen: CAS. Each pixel is pushed away from its 4 neighbours by a weight that shrinks where local contrast is
+///   already high, so edges get crisper without halos or noise blow-up. `sharpen` maps to CAS's 0–1 sharpness.
+/// - Darken lines: like Anime4K's Darken shader, pixels on the dark side of an edge (darker than their 3×3 mean) are
+///   darkened by the edge strength (Sobel on luma), which firms up inked lines without thickening them.
+fn enhance_rgba(src: &[u8], w: usize, h: usize, stride: usize, e: Enhance) -> Vec<u8> {
+    let at = |x: usize, y: usize, c: usize| src[y * stride + x * 4 + c] as f32 / 255.0;
+    let luma: Vec<f32> = (0..w * h).map(|i| { let (x, y) = (i % w, i / w); 0.299 * at(x, y, 0) + 0.587 * at(x, y, 1) + 0.114 * at(x, y, 2) }).collect();
+    let peak = -1.0 / (8.0 - 3.0 * e.sharpen); // CAS: sharpness 0..1 → peak −1/8 .. −1/5
+    let mut out = vec![0u8; w * h * 4];
+    for y in 0..h {
+        let (ym, yp) = (y.saturating_sub(1), (y + 1).min(h - 1));
+        for x in 0..w {
+            let (xm, xp) = (x.saturating_sub(1), (x + 1).min(w - 1));
+            // Darken: dark side of an edge only.
+            let l = |x: usize, y: usize| luma[y * w + x];
+            let k = if e.darken > 0.0 {
+                let gx = l(xp, ym) + 2.0 * l(xp, y) + l(xp, yp) - l(xm, ym) - 2.0 * l(xm, y) - l(xm, yp);
+                let gy = l(xm, yp) + 2.0 * l(x, yp) + l(xp, yp) - l(xm, ym) - 2.0 * l(x, ym) - l(xp, ym);
+                let mean = (l(xm, ym) + l(x, ym) + l(xp, ym) + l(xm, y) + l(x, y) + l(xp, y) + l(xm, yp) + l(x, yp) + l(xp, yp)) / 9.0;
+                if l(x, y) < mean { 1.0 - e.darken * 0.7 * (gx.hypot(gy) / 2.0).min(1.0) } else { 1.0 }
+            } else {
+                1.0
+            };
+            for c in 0..3 {
+                let v = if e.sharpen > 0.0 {
+                    let (b, d, f, hh, m) = (at(x, ym, c), at(xm, y, c), at(xp, y, c), at(x, yp, c), at(x, y, c));
+                    let (a, cc, g, i) = (at(xm, ym, c), at(xp, ym, c), at(xm, yp, c), at(xp, yp, c));
+                    let mn = b.min(d).min(f).min(hh).min(m);
+                    let mx = b.max(d).max(f).max(hh).max(m);
+                    let (mn, mx) = (mn + mn.min(a).min(cc).min(g).min(i), mx + mx.max(a).max(cc).max(g).max(i));
+                    let amp = if mx > 0.0 { (mn.min(2.0 - mx) / mx).clamp(0.0, 1.0).sqrt() } else { 0.0 };
+                    let wgt = amp * peak;
+                    ((b + d + f + hh) * wgt + m) / (1.0 + 4.0 * wgt)
+                } else {
+                    at(x, y, c)
+                };
+                out[(y * w + x) * 4 + c] = ((v * k).clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+            out[(y * w + x) * 4 + 3] = src[y * stride + x * 4 + 3];
+        }
+    }
+    out
 }
 
 /// Crop borders and/or rotate a landscape page 90° clockwise, on the CPU (runs on the worker thread).
@@ -1601,7 +2098,8 @@ const FILTERS: [(&str, &str, f64, f64, f64); 4] = [
     ("md.reader.sepia", "Sepia", 0.0, 100.0, 0.0),
     ("md.reader.invert", "Invert", 0.0, 100.0, 0.0),
 ];
-const BACKGROUNDS: [(&str, &str); 5] = [("theme", "Theme"), ("auto", "Smart (page edge colour)"), ("black", "Black"), ("gray", "Gray"), ("white", "White")];
+/// Reader surfaces (Quiet Atelier): Paper, Lamp, Charcoal, Blackout (OLED, manga only), plus the app theme and Smart.
+const BACKGROUNDS: [(&str, &str); 6] = [("theme", "Theme"), ("auto", "Smart (page edge colour)"), ("paper", "Paper"), ("lamp", "Lamp"), ("charcoal", "Charcoal"), ("blackout", "Blackout (OLED)")];
 
 /// Most saturated of a coarse grid of samples, falling back to the average (cover accent colour).
 pub fn accent_color(t: &gdk::Texture) -> [u8; 3] {
@@ -1674,12 +2172,21 @@ fn apply_display(ctx: &Ctx) {
     let v = |k: &str, d: f64| ctx.pref(k, "").parse::<f64>().unwrap_or(d) / 100.0;
     let f = FILTERS.map(|(k, _, _, _, d)| v(k, d));
     let bg = match ctx.pref("md.reader.background", "theme").as_str() {
-        "black" => "background: #000;",
+        "paper" => "background: #EBE8E1;",
+        "lamp" => "background: #E8DEC9;",
+        "charcoal" => "background: #1C1B19;",
+        "blackout" | "black" => "background: #000;",
+        // Older settings from before the Quiet Atelier surfaces.
         "gray" => "background: #3a3a3a;",
-        "white" => "background: #fff;",
+        "white" => "background: #F8F7F3;",
         _ => "",
     };
-    let css = format!(".reader {{ {bg} }} .reader-page {{ filter: brightness({}) grayscale({}) sepia({}) invert({}); }}", f[0], f[1], f[2], f[3]);
+    // Reader surfaces also tune the page: dark ones dim it to 86%, Lamp warms it with a little sepia.
+    let surface = ctx.pref("md.reader.background", "theme");
+    let (dim, warm) = match surface.as_str() { "charcoal" | "blackout" => (0.86, 0.0), "lamp" => (1.0, 0.18), _ => (1.0, 0.0) };
+    let mut css = format!(".reader, toolbarview.reader-chrome {{ {bg} }} .reader-page {{ filter: brightness({}) grayscale({}) sepia({}) invert({}); }}", f[0] * dim, f[1], (f[2] + warm).min(1.0), f[3]);
+    // The floating bars take the surface's tone: Charcoal materials over dark surfaces, Paper over light ones.
+    css.push_str(&surface_bar_css(&ctx.pref("md.reader.background", "theme")));
     DISPLAY_CSS.with(|p| p.load_from_string(&css));
     if ctx.pref("md.reader.background", "theme") != "auto" {
         SMART_BG.with(|p| p.load_from_string(""));
@@ -1687,7 +2194,7 @@ fn apply_display(ctx: &Ctx) {
 }
 
 /// Header popover: display filters, keep-awake, save/copy page. Returns (button, save, copy).
-fn display_menu(ctx: &Ctx) -> (gtk::MenuButton, gtk::Button, gtk::Button, Vec<gtk::CheckButton>) {
+fn display_menu(ctx: &Ctx) -> (gtk::MenuButton, gtk::Button, gtk::Button, Vec<glib::Object>) {
     let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(6).margin_end(6).margin_top(6).margin_bottom(6).width_request(260).build();
     for (key, label, min, max, def) in FILTERS {
         b.append(&gtk::Label::builder().label(label).xalign(0.0).build());
@@ -1713,14 +2220,45 @@ fn display_menu(ctx: &Ctx) -> (gtk::MenuButton, gtk::Button, gtk::Button, Vec<gt
     let c = ctx.clone();
     awake.connect_toggled(move |a| c.set_pref(KEEP_AWAKE, if a.is_active() { "true" } else { "false" }));
     b.append(&awake);
-    let mut toggles = vec![];
+    let mut toggles: Vec<glib::Object> = vec![];
     for (key, label) in [(CROP, "Crop borders"), (ROTATE_WIDE, "Rotate wide pages"), (SPLIT, "Split wide pages (single page)")] {
         let cb = gtk::CheckButton::builder().label(label).active(ctx.pref(key, "false") == "true").build();
         let c = ctx.clone();
         cb.connect_toggled(move |cb| c.set_pref(key, if cb.is_active() { "true" } else { "false" }));
         b.append(&cb);
-        toggles.push(cb);
+        toggles.push(cb.upcast());
     }
+    let flip = gtk::CheckButton::builder().label("Page flip (double page)").active(ctx.pref(PAGE_FLIP, "false") == "true").build();
+    let c = ctx.clone();
+    flip.connect_toggled(move |cb| c.set_pref(PAGE_FLIP, if cb.is_active() { "true" } else { "false" }));
+    b.append(&flip);
+    // Enhancement (CAS sharpen, Anime4K-style line darkening): re-decodes the pages on change, like crop.
+    let enh = gtk::CheckButton::builder().label("Enhance pages (sharpen / darken lines)").active(ctx.pref(ENHANCE, "false") == "true").build();
+    let c = ctx.clone();
+    enh.connect_toggled(move |cb| c.set_pref(ENHANCE, if cb.is_active() { "true" } else { "false" }));
+    b.append(&enh);
+    for (key, label, def) in [(ENHANCE_SHARPEN, "Sharpen (%)", 50), (ENHANCE_DARKEN, "Darken lines (%)", 30)] {
+        let row = gtk::Box::builder().spacing(6).build();
+        row.append(&gtk::Label::builder().label(label).xalign(0.0).hexpand(true).build());
+        let sb = gtk::SpinButton::with_range(0.0, 100.0, 5.0);
+        sb.set_value(ctx.pref_n(key, def) as f64);
+        let c = ctx.clone();
+        sb.connect_value_changed(move |s| c.set_pref(key, &(s.value() as i64).to_string()));
+        row.append(&sb);
+        enh.bind_property("active", &row, "sensitive").sync_create().build();
+        b.append(&row);
+        toggles.push(sb.upcast());
+    }
+    toggles.push(enh.upcast());
+    let speed_row = gtk::Box::builder().spacing(6).build();
+    speed_row.append(&gtk::Label::builder().label("Flip duration (ms)").xalign(0.0).hexpand(true).build());
+    let flip_ms = gtk::SpinButton::with_range(150.0, 2000.0, 50.0);
+    flip_ms.set_value(ctx.pref_n(PAGE_FLIP_MS, 600) as f64);
+    let c = ctx.clone();
+    flip_ms.connect_value_changed(move |s| c.set_pref(PAGE_FLIP_MS, &(s.value() as i64).to_string()));
+    speed_row.append(&flip_ms);
+    flip.bind_property("active", &speed_row, "sensitive").sync_create().build();
+    b.append(&speed_row);
     let reset = gtk::Button::builder().label("Reset filters").build();
     b.append(&reset);
     let row = gtk::Box::builder().spacing(6).homogeneous(true).build();
@@ -1782,5 +2320,56 @@ mod crop_tests {
         // Content to the edges: nothing to crop.
         let full = vec![0u8; w * h * 4];
         assert_eq!(super::crop_box(&full, w, h, w * 4), None);
+    }
+
+    #[test]
+    fn enhance_sharpens_and_darkens_edges_only() {
+        use super::{Enhance, enhance_rgba};
+        // 8×1 grey ramp step: 4 light pixels then 4 dark ones.
+        let (w, h) = (8, 3);
+        let px: Vec<u8> = (0..w * h).flat_map(|i| { let v = if i % w < 4 { 200 } else { 60 }; [v, v, v, 255] }).collect();
+        let get = |o: &[u8], x: usize| o[(w + x) * 4] as i32; // middle row, red channel
+        // Flat areas stay put; the step gets steeper (light side lighter, dark side darker).
+        let s = enhance_rgba(&px, w, h, w * 4, Enhance { sharpen: 1.0, darken: 0.0 });
+        assert_eq!((get(&s, 0), get(&s, 7)), (200, 60));
+        assert!(get(&s, 3) > 200 && get(&s, 4) < 60, "{} {}", get(&s, 3), get(&s, 4));
+        // Darken touches only the dark side of the edge.
+        let d = enhance_rgba(&px, w, h, w * 4, Enhance { sharpen: 0.0, darken: 1.0 });
+        assert_eq!((get(&d, 0), get(&d, 3), get(&d, 7)), (200, 200, 60));
+        assert!(get(&d, 4) < 60);
+        assert_eq!(d[3], 255); // alpha kept
+    }
+}
+
+/// Bar colours for a reader surface ("" = follow the app theme). Values are the Quiet Atelier Paper/Charcoal tokens.
+fn surface_bar_css(surface: &str) -> String {
+    // (raised, rule, text, text2, well, accent, shade)
+    let t = match surface {
+        "charcoal" | "blackout" | "black" | "gray" => ("#292826", "#363431", "#DAD4C8", "#ABA496", "#2E2C29", "#93AECB", "rgba(0,0,0,0.45)"),
+        "paper" | "lamp" | "white" => ("#F8F7F3", "#D4CEC3", "#2B2925", "#5C574E", "#E2DED5", "#3A5A7A", "rgba(43,41,37,0.12)"),
+        _ => return String::new(),
+    };
+    let (raised, rule, text, text2, well, accent, shade) = t;
+    format!(
+        ".reader-bar {{ background: {raised}; color: {text}; box-shadow: 0 0 0 1px {rule}, 0 12px 32px {shade}; }}
+.reader-bar label, .reader-bar windowtitle .title {{ color: {text}; }}
+.reader-bar .subtitle, .reader-bar .folio, .reader-bar .dim-label {{ color: {text2}; }}
+.reader-bar label.mode-chip {{ background: {well}; color: {text2}; }}
+.reader-bar button {{ color: {text2}; background: transparent; }}
+.reader-bar button:hover, .reader-bar button:checked {{ color: {text}; background: {well}; }}
+.reader-bar scale > trough {{ background: {rule}; }}
+.reader-bar scale > trough > highlight {{ background: {accent}; }}
+.reader-bar scale > trough > slider {{ background: {raised}; }}
+"
+    )
+}
+
+#[cfg(test)]
+mod surface_tests {
+    #[test]
+    fn dark_surfaces_get_charcoal_bars() {
+        assert!(super::surface_bar_css("blackout").contains("#292826"));
+        assert!(super::surface_bar_css("lamp").contains("#F8F7F3"));
+        assert!(super::surface_bar_css("theme").is_empty());
     }
 }

@@ -83,14 +83,14 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
 
     // ---- Appearance
     let g = adw::PreferencesGroup::builder().title("Appearance").build();
-    let th = combo(ctx, "Theme", "md.theme", &[("system", "Follow system (Night shift by default)"), ("dark", "Night shift"), ("light", "Newsprint")], "system");
-    th.connect_selected_notify(|r| crate::theme::set_scheme(["system", "dark", "light"][r.selected() as usize]));
+    let th = combo(ctx, "Theme", "md.theme", &[("system", "Follow system"), ("light", "Paper"), ("dark", "Charcoal")], "system");
+    th.connect_selected_notify(|r| crate::theme::set_scheme(["system", "light", "dark"][r.selected() as usize]));
     g.add(&th);
     // Komikku custom theme: pick the accent colour.
     let ar = row("Accent colour", "Buttons, focus and highlights");
     let pick = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::builder().with_alpha(false).build()));
     pick.set_valign(gtk::Align::Center);
-    if let Ok(c) = gtk::gdk::RGBA::parse(ctx.pref("md.theme.accent", "#36c6f4")) {
+    if let Ok(c) = gtk::gdk::RGBA::parse(ctx.pref("md.theme.accent", "#3a5a7a")) {
         pick.set_rgba(&c);
     }
     let c = ctx.clone();
@@ -100,13 +100,13 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
         c.set_pref("md.theme.accent", &hex);
         crate::theme::set_accent(Some(&hex));
     });
-    let reset = gtk::Button::builder().icon_name("edit-undo-symbolic").tooltip_text("Back to the default (plate cyan)").valign(gtk::Align::Center).build();
+    let reset = gtk::Button::builder().icon_name("edit-undo-symbolic").tooltip_text("Back to the default (Prussian blue)").valign(gtk::Align::Center).build();
     reset.add_css_class("flat");
     let (c, p2) = (ctx.clone(), pick.clone());
     reset.connect_clicked(move |_| {
         c.set_pref("md.theme.accent", "");
         crate::theme::set_accent(None);
-        if let Ok(d) = gtk::gdk::RGBA::parse("#36c6f4") {
+        if let Ok(d) = gtk::gdk::RGBA::parse("#3a5a7a") {
             p2.set_rgba(&d);
         }
         c.set_pref("md.theme.accent", "");
@@ -127,7 +127,12 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
     g.add(&switch(ctx, "Skip duplicate chapters", "One chapter per number, preferring the scanlator you're reading", crate::chapters::SKIP_DUPES, false));
     g.add(&combo(ctx, "Tap zones", crate::reader::TAP_ZONES, &[("sides", "Left / right thirds"), ("lshape", "L-shape"), ("kindle", "Kindle-ish"), ("edge", "Edges"), ("disabled", "Disabled (tap = menu)")], "sides"));
     g.add(&switch(ctx, "Invert tap zones", "", crate::reader::TAP_INVERT, false));
-    g.add(&switch(ctx, "Animate page transitions", "", crate::reader::ANIMATE, true));
+    g.add(&switch(ctx, "Animate page transitions", "A short fade as the page settles; off when the desktop turns animations off", crate::reader::ANIMATE, true));
+    g.add(&switch(ctx, "Page flip in double-page mode", "Spreads turn like a book's pages; drag a page to turn it by hand", crate::reader::PAGE_FLIP, false));
+    g.add(&switch(ctx, "Enhance pages", "Sharpening and line darkening, like MPV's CAS and Anime4K shaders (also in the reader's display menu)", crate::reader::ENHANCE, false));
+    g.add(&spin(ctx, "Sharpen (%)", "Contrast adaptive sharpening strength", crate::reader::ENHANCE_SHARPEN, 50, 0.0, 100.0));
+    g.add(&spin(ctx, "Darken lines (%)", "Firms up inked lines", crate::reader::ENHANCE_DARKEN, 30, 0.0, 100.0));
+    g.add(&spin(ctx, "Page flip duration (ms)", "How long a page takes to turn; lower is faster", crate::reader::PAGE_FLIP_MS, 600, 150.0, 2000.0));
     g.add(&spin(ctx, "Preload next pages", "", "md.reader.preload_next", 3, 0.0, 20.0));
     g.add(&spin(ctx, "Preload previous pages", "", "md.reader.preload_prev", 1, 0.0, 10.0));
     g.add(&spin(ctx, "Decoded page cache", "Pages kept in memory (memory budget)", "md.reader.cache_pages", 12, 3.0, 100.0));
@@ -413,7 +418,7 @@ const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("General", "emblem-system-symbolic", &["Appearance"]),
     ("Library", "view-grid-symbolic", &["Library", "Categories", "Library updates", "Downloads"]),
     ("Reader", "view-paged-symbolic", &["Reader"]),
-    ("Tracking & sync", "emblem-synchronizing-symbolic", &["Trackers", "Sync (SyncYomi)", "KOReader sync"]),
+    ("Tracking", "emblem-synchronizing-symbolic", &["Trackers", "Sync (SyncYomi)", "KOReader sync"]),
     ("Data", "drive-harddisk-symbolic", &["Backup &amp; restore", "Automatic backups", "Storage &amp; diagnostics"]),
     ("Server", "network-server-symbolic", &["Network", "OPDS feed", "Advanced"]),
 ];
@@ -438,15 +443,54 @@ impl Sections {
         self.pages[section].1.add(g);
     }
 
+    /// Wide: a section sidebar beside the page (hairline between them). Narrow: icon tabs above it instead.
     fn root(&self) -> gtk::Widget {
-        let switcher = adw::ViewSwitcher::builder().stack(&self.stack).policy(adw::ViewSwitcherPolicy::Wide).halign(gtk::Align::Center).margin_top(6).build();
-        // Narrow windows: icons over labels instead of truncated side-by-side labels.
-        crate::narrow().add_setter(&switcher, "policy", Some(&adw::ViewSwitcherPolicy::Narrow.to_value()));
-        let b = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        b.append(&gtk::ScrolledWindow::builder().child(&switcher).vscrollbar_policy(gtk::PolicyType::Never).build());
-        b.append(&self.stack);
+        let sidebar = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
+        sidebar.add_css_class("navigation-sidebar");
+        sidebar.update_property(&[gtk::accessible::Property::Label("Settings sections")]);
+        for (name, icon, _) in SECTIONS {
+            let b = gtk::Box::builder().spacing(12).margin_start(6).margin_end(6).build();
+            b.append(&gtk::Image::from_icon_name(icon));
+            b.append(&gtk::Label::builder().label(*name).xalign(0.0).build());
+            let row = gtk::ListBoxRow::builder().child(&b).name(*name).build();
+            sidebar.append(&row);
+        }
+        sidebar.select_row(sidebar.row_at_index(0).as_ref());
+        let st = self.stack.clone();
+        sidebar.connect_row_selected(move |_, row| {
+            if let Some(r) = row {
+                st.set_visible_child_name(&r.widget_name());
+            }
+        });
+        let sb = sidebar.clone();
+        self.stack.connect_visible_child_name_notify(move |st| {
+            let i = st.visible_child_name().and_then(|n| SECTIONS.iter().position(|s| s.0 == n.as_str()));
+            if let Some(row) = i.and_then(|i| sb.row_at_index(i as i32)) {
+                if !row.is_selected() {
+                    sb.select_row(Some(&row));
+                }
+            }
+        });
+        let side = gtk::ScrolledWindow::builder().child(&sidebar).hscrollbar_policy(gtk::PolicyType::Never).width_request(220).margin_top(16).margin_start(12).build();
+        let rule = gtk::Separator::new(gtk::Orientation::Vertical);
+        let switcher = adw::ViewSwitcher::builder().stack(&self.stack).policy(adw::ViewSwitcherPolicy::Narrow).halign(gtk::Align::Center).margin_top(6).visible(false).build();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&gtk::ScrolledWindow::builder().child(&switcher).vscrollbar_policy(gtk::PolicyType::Never).build());
+        content.append(&self.stack);
+        content.set_hexpand(true);
         self.stack.set_vexpand(true);
-        b.upcast()
+        let b = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        b.append(&side);
+        b.append(&rule);
+        b.append(&content);
+        // Settings is rebuilt on every open: a breakpoint bin dies with the page instead of piling setters onto the
+        // shared window breakpoint.
+        crate::narrow_bin(&b, 780.0, |bp| {
+            for (w, v) in [(side.upcast_ref::<gtk::Widget>(), false), (rule.upcast_ref(), false), (switcher.upcast_ref(), true)] {
+                bp.add_setter(w, "visible", Some(&v.to_value()));
+            }
+        })
+        .upcast()
     }
 }
 
@@ -878,7 +922,7 @@ fn tracker_login(ctx: &Ctx, id: i64, name: &str, auth_url: &str, reload: Rc<dyn 
         open.connect_clicked(move |b| {
             let (listener, url) = match crate::oauth::prepare(&auth, id, &name) {
                 Ok(v) => v,
-                Err(e) => return c2.toast(format!("[ERR] {e}")),
+                Err(e) => return c2.toast(e.to_string()),
             };
             gtk::UriLauncher::new(&url).launch(Some(&win), gio::Cancellable::NONE, |_| ());
             b.set_label("Waiting for browser…");
