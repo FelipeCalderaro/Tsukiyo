@@ -1,55 +1,70 @@
+<div align="center">
+
 <img src="packaging/appimage/tsukiyo.svg" width="96" alt="Tsukiyo icon">
 
 # Tsukiyo
 
-**A native Linux reader for manga, webtoons, comics and ebooks.** Use the extension sources you already know from Mihon and Tachiyomi, keep your library and reading progress in one place, and read offline. It ships as a single AppImage and never sends your data anywhere.
+**A native Linux reader for manga, webtoons, comics and ebooks.**
 
-- **Thousands of sources.** Install Mihon/Tachiyomi extensions from any repository and browse, search and filter each source the way it was meant to be used.
-- **A reader built for comics.** Single page, double page, or continuous vertical scroll for webtoons. Right-to-left or left-to-right, zoom and pan, and autoscroll.
-- **Your library, your way.** Categories, filters, sorting, unread counts, downloads for offline reading, and full reading history.
-- **Ebooks too.** EPUB, MOBI, AZW3 and FB2 open in the same app, with a table of contents, bookmarks and adjustable typography.
-- **Bring your Komikku/Mihon library.** Restore a `.tachibk` backup and keep your library, read chapters and history.
-- **Sync with AniList and friends.** Your progress updates your tracker as you read, and you can set status and score from the series page.
+[![CI](https://github.com/FelipeCalderaro/Tsukiyo/actions/workflows/ci.yml/badge.svg)](https://github.com/FelipeCalderaro/Tsukiyo/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/FelipeCalderaro/Tsukiyo)](https://github.com/FelipeCalderaro/Tsukiyo/releases)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+
+</div>
+
+Tsukiyo keeps your comics and books in one library, remembers where you stopped, and gives you a reader built for both paged comics and long vertical strips. It's a GTK 4 / libadwaita app, ships as a single AppImage, works offline, and has no accounts and no telemetry.
+
+## Features
+
+- **A reader built for comics.** Single page, double page (spread-aware, with an optional page-flip animation) or continuous vertical scroll. Right-to-left or left-to-right, zoom and pan, autoscroll, and optional page sharpening.
+- **Ebooks too.** EPUB, MOBI, AZW3 and FB2 with a table of contents, bookmarks and adjustable typography. CBZ, CBR, CB7 and CBT archives and image folders open in the same reader.
+- **One library.** Categories, filters, sorting, unread counts, reading history, statistics, and downloads for offline reading.
+- **Picks up where you left off.** Read position is saved per chapter, down to the scroll offset in long strips.
+- **Progress tracking.** Sync with AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi. Finishing a chapter updates your tracker, and progress recorded on a tracker is pulled back into your library.
+- **Extensible.** Content comes from extensions compatible with the Mihon/Tachiyomi extension format. Tsukiyo ships with no extensions and no content.
+- **Backups.** Create and restore full backups, including `.tachibk` backups from compatible apps.
+- **Made for the desktop.** Keyboard-first, remappable shortcuts, light and dark themes, and layouts that work from narrow tiled windows to full screen.
 
 ## Install
 
-Build the AppImage and install it for your user (needs the build requirements below):
+### AppImage (recommended)
+
+Download `Tsukiyo-x86_64.AppImage` from the [latest release](https://github.com/FelipeCalderaro/Tsukiyo/releases/latest), then:
 
 ```bash
-scripts/install-desktop.sh        # builds it, copies it to ~/Applications and adds it to your app launcher
+chmod +x Tsukiyo-x86_64.AppImage
+./Tsukiyo-x86_64.AppImage
 ```
 
-It shows up in the launcher as **Tsukiyo**. If [AppImageLauncher](https://github.com/TheAssassin/AppImageLauncher) is installed, the script hands the AppImage to it instead, so you get a single launcher entry. You can also run the AppImage directly: `chmod +x Tsukiyo-x86_64.AppImage && ./Tsukiyo-x86_64.AppImage`.
+The AppImage runs on Ubuntu 24.04 and newer, or any distribution with glibc 2.39 or later. Everything it needs, including its background service, is inside the image. To verify the download, compare it with `Tsukiyo-x86_64.AppImage.sha256` from the same release: `sha256sum -c Tsukiyo-x86_64.AppImage.sha256`.
 
-You don't need Java, Docker or anything else installed; everything comes inside the AppImage. On first launch, the app downloads a small web runtime (~250 MB) that some sources need to get past their browser checks.
+### From source
 
-To remove it: `scripts/install-desktop.sh --uninstall`. This keeps your library.
+See [Building from source](#building-from-source). `scripts/install-desktop.sh` builds the AppImage and adds it to your app launcher. `scripts/install-desktop.sh --uninstall` removes it and keeps your library.
 
 ## Getting started
 
-1. **Add a repository.** Open **Extensions** and paste a repository address into *Add repository*. 
-2. **Install sources.** Switch the list to **All**, search for a site you read, and press **Install**.
-3. **Find something to read.** In **Browse**, pick a source, then use *Popular*, *Latest* or the search bar. **Filters** shows that source's genres, sorting and other options.
-4. **Build your library.** Open a series and press **Add to library**. Download chapters for offline reading with the download button, or use *Download unread* in the ⋮ menu.
-5. **Read.** Press **Start reading** or **Continue ch.N**. Your place is saved automatically.
+1. **Open something you have.** In **Library**, use the open button to read local files: comic archives, image folders, ebooks or PDFs. PDFs open in [Zathura](https://pwmt.org/projects/zathura/) if it's installed.
+2. **Add content sources (optional).** Under **Extensions**, add an extension repository you trust and install the extensions you want. Tsukiyo doesn't include or recommend any.
+3. **Build your library.** Open a series and press **Add to library**. Download chapters for offline reading from the series page.
+4. **Read.** Press **Start reading** or **Continue**. Your place is saved automatically.
 
-Already use Komikku, Mihon or Tachiyomi? Go to **Settings → Backup & restore → Restore backup** and choose your `.tachibk` file. The app then tells you which sources to install so every series works again.
+Moving from another reader? **Settings → Data → Restore backup** accepts `.tachibk` backups.
 
 ## Reading
 
-The reader remembers its mode, direction and scaling for each series. By default, **Auto** mode picks vertical scrolling when a chapter turns out to be a webtoon strip, and single-page reading otherwise. You can change the default in **Settings → Reader**, or per series with the *Mode* menu on its page.
+The reader remembers its mode, direction and scaling for each series. **Auto** mode picks vertical scrolling for long strips and single pages otherwise. You can change the default in **Settings → Reader**.
 
-- **Vertical scroll:** as you reach the end of a chapter, the next one loads below it, so you can keep scrolling. *End of the series · no next chapter* marks the last one.
-- **Double page:** the cover stays on its own and wide spreads are shown alone, so pages always pair correctly. Turn on **Page flip** (display menu, or Settings → Reader) to have spreads turn like a book's pages: the corner lifts as the page turns, hovering near a page's outer corner peeks at the next spread, and dragging a page turns it by hand (let go past the middle to turn it, before that to drop it back). The flip duration is adjustable next to the toggle.
-- **Enhance pages:** sharpening (contrast adaptive sharpening, as in MPV's CAS shader) and Anime4K-style line darkening, each with its own strength. Toggle and tune it in the display menu or Settings → Reader.
-- **Click zones:** click the left or right third of a page to turn it (respecting reading direction), click the middle to hide or show the top and bottom bars (also in vertical scroll; the choice is remembered), and double-click for fullscreen. While hidden, move the pointer to the top or bottom edge to bring them back over the page.
+- **Vertical scroll:** the next chapter loads below the current one as you reach the end.
+- **Double page:** the cover stays on its own and wide spreads are shown alone, so pages always pair correctly. **Page flip** turns spreads like a book's pages. You can drag a page to turn it by hand.
+- **Display menu:** brightness, grayscale, sepia, reader surfaces (Paper, Lamp, Charcoal, Blackout), crop borders, splitting or rotating wide pages, and page enhancement (sharpening and line darkening).
+- **Click zones:** the left and right thirds of a page turn it, the middle shows or hides the controls, and a double-click toggles fullscreen.
 
 | Key | Action |
 |---|---|
 | `→` / `←` | Next / previous page, following the reading direction |
 | `Space` · `Page Down` | Scroll down a screen, then turn the page |
 | `↓` / `↑` (or `j` / `k`) | Scroll a little; at a page's edge, turn the page |
-| Mouse drag | Scroll through a webtoon chapter; in paged modes pan a zoomed page, or swipe sideways to turn the page |
 | `Backspace` · `Page Up` | Scroll up a screen, then go back |
 | `Home` / `End` | First / last page |
 | `]` or `N` / `[` | Next / previous chapter |
@@ -61,60 +76,57 @@ The reader remembers its mode, direction and scaling for each series. By default
 | `O` · `Enter` | Show or hide the controls |
 | `Esc` | Leave fullscreen, then go back |
 
-Shortcuts can be changed in `~/.config/tsukiyo/shortcuts.toml`, one `action = Key Key` per line (for example `next = space j`). **Settings → Reader → Keyboard shortcuts** lists every action.
+Shortcuts can be remapped in `~/.config/tsukiyo/shortcuts.toml`, one `action = Key Key` per line (for example `next = space j`). **Settings → Reader → Keyboard shortcuts** lists every action.
 
-Local files work too: use the open button in **Library** for CBZ, ZIP, CBR, CB7 and CBT archives, image folders, ebooks and PDFs. PDFs open in [Zathura](https://pwmt.org/projects/zathura/) if it's installed. Any downloaded chapter can also be opened in Zathura, exported as CBZ, or revealed in your file manager from its ⋮ menu.
+## Privacy and your data
 
-## Tracking
-
-Log in under **Settings → Trackers**. AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi are available. AniList and MyAnimeList open your browser and complete the login automatically. On a series page, the **Tracking** section lets you link the series and change its status, score and chapters read. Finishing a chapter updates your tracker.
-
-## Appearance
-
-Two themes: **Paper** (light) and **Charcoal** (dark). By default the app follows your system setting; you can pick one in **Settings → Appearance**. Warm matte grounds and a single quiet accent keep the covers and pages in front. The reader has its own surfaces (Paper, Lamp, Charcoal, Blackout) in its display menu.
-
-## Your data
-
-- Everything is stored on your machine in `~/.local/share/tsukiyo/`, never inside the AppImage. Data from versions named "Manga Desktop" (`~/.local/share/manga-desktop/` and friends) moves over automatically on first launch. Updating or deleting the AppImage leaves your library alone.
-- The built-in server listens only on your own machine (`127.0.0.1`). There's no telemetry and no account.
-- Extensions are third-party code that runs with your user's permissions. Install them only from repositories you trust. The Extensions screen shows each one's package name, version and repository.
-- **Settings → Backup & restore** creates a full backup at any time. **Export diagnostics** saves logs with cookie, token and password lines removed.
+- Your library, progress and downloads are stored in `~/.local/share/tsukiyo/`, never inside the AppImage. Updating or deleting the AppImage leaves them alone.
+- The built-in background service listens only on your own machine (`127.0.0.1`), unless you turn on remote access yourself.
+- There's no telemetry and no account. Network requests go only to things you set up: extension repositories and extensions, trackers, and sync services (SyncYomi, KOReader). There are two exceptions. On first launch the background service downloads a WebView runtime (about 250 MB) that some extensions use; you can turn it off in **Settings → Server**. Opening a series' recommendations queries AniList's public API.
+- Extensions are third-party code that runs with your user's permissions. Install them only from sources you trust. The Extensions screen shows each one's package name, version and repository.
+- **Settings → Data** creates a full backup at any time. **Export diagnostics** saves logs with cookie, token and password lines removed.
 
 Advanced options live in `~/.config/tsukiyo/config.toml`:
 
 ```toml
-port = 4567             # built-in server port
+port = 4567             # background service port
 remote_access = false   # true = let other devices on your network reach it (off by default)
-jvm_max_heap = "1g"     # memory limit for the built-in server
+jvm_max_heap = "1g"     # memory limit for the background service
 ```
 
 ## Building from source
 
-Requires Rust, plus the development packages for GTK 4, libadwaita (≥ 1.5), WebKitGTK 6.0 and libarchive.
+You need Rust (stable, edition 2024) and the development packages for GTK 4 (≥ 4.12), libadwaita (≥ 1.5), WebKitGTK 6.0 and libarchive:
 
 ```bash
-scripts/download-backend.sh          # fetches the pinned, checksum-verified backend
+sudo apt install pkg-config libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev libarchive-dev   # Debian / Ubuntu 24.04+
+sudo pacman -S gtk4 libadwaita webkitgtk-6.0 libarchive                                          # Arch
+sudo dnf install gtk4-devel libadwaita-devel webkitgtk6.0-devel libarchive-devel                  # Fedora
+```
+
+```bash
+git clone https://github.com/FelipeCalderaro/Tsukiyo.git
+cd Tsukiyo
+scripts/download-backend.sh          # fetches the pinned, checksum-verified background service
 cargo run                            # run from source
 cargo test                           # tests
 
 packaging/appimage/build.sh          # AppImage for this machine's Linux version or newer
-packaging/appimage/docker-build.sh   # AppImage for Ubuntu 24.04 and newer distros (needs Docker)
+packaging/appimage/docker-build.sh   # AppImage for Ubuntu 24.04 and newer (needs Docker)
 ```
 
-Under the hood it's a Rust + GTK 4/libadwaita app. It runs [Suwayomi Server](https://github.com/Suwayomi/Suwayomi-Server) as a private background service to execute extensions, and renders ebooks with [foliate-js](https://github.com/johnfactotum/foliate-js). Design and status notes are in [docs/SPEC.md](docs/SPEC.md).
-
-## Status
-
-Early but complete for daily reading. Known gaps:
-
-- The release AppImage for older distributions hasn't been built and tested yet.
-- Extensions written specifically for Komikku aren't covered, because none have been published yet. Standard Mihon/Tachiyomi extensions work.
-- Sources that show an interactive Cloudflare challenge may need FlareSolverr (**Settings → Backend**).
+Tsukiyo is written in Rust with GTK 4 and libadwaita. It runs [Suwayomi Server](https://github.com/Suwayomi/Suwayomi-Server) as a private background service to host extensions, and renders ebooks with [foliate-js](https://github.com/johnfactotum/foliate-js). Design notes and decisions are in [docs/SPEC.md](docs/SPEC.md).
 
 ## Contributing
 
-Bug reports, source compatibility reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setting up a development build, where things live, the design rules and how to open a PR. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately as described in [SECURITY.md](SECURITY.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+Bug reports, feature ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the development setup, project layout, design rules and how to open a pull request. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately as described in [SECURITY.md](SECURITY.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Legal notice
+
+Tsukiyo is a reader. It doesn't host, include, distribute or endorse any content, and it ships with no extensions or extension repositories. You're responsible for making sure that anything you read, download or install with it, including third-party extensions, is something you have the right to access in your country.
+
+Tsukiyo isn't affiliated with Mihon, Tachiyomi, Komikku, Suwayomi or any tracker, publisher or website.
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE). Bundled components and their licenses are listed in [LICENSE-THIRD-PARTY.md](LICENSE-THIRD-PARTY.md). Not affiliated with Mihon, Tachiyomi, Komikku, Suwayomi or any source site.
+Tsukiyo is free software, licensed under the [GNU General Public License v3.0 or later](LICENSE). Bundled third-party components and their licenses are listed in [LICENSE-THIRD-PARTY.md](LICENSE-THIRD-PARTY.md).
