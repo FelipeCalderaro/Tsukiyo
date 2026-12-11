@@ -1,0 +1,48 @@
+name: Release
+
+# Push a tag like v0.1.0 to build the AppImage and publish a GitHub release with it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    # Ubuntu 24.04 is the release baseline (glibc 2.39, GTK 4.14, libadwaita 1.5), same as docker-build.sh.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Tag matches Cargo.toml version
+        run: |
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          [ "${GITHUB_REF_NAME}" = "v$v" ] || { echo "Tag ${GITHUB_REF_NAME} != Cargo.toml version v$v"; exit 1; }
+
+      - name: System libraries and packaging tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config file patchelf desktop-file-utils \
+            libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev libarchive-dev librsvg2-common librsvg2-bin
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build AppImage
+        run: packaging/appimage/build.sh
+
+      - name: Checksum
+        working-directory: target/appimage
+        run: sha256sum Tsukiyo-x86_64.AppImage > Tsukiyo-x86_64.AppImage.sha256
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=; case "$GITHUB_REF_NAME" in *-*) pre=--prerelease;; esac  # v0.2.0-rc1 → pre-release
+          gh release create "$GITHUB_REF_NAME" $pre --title "Tsukiyo ${GITHUB_REF_NAME#v}" --generate-notes \
+            target/appimage/Tsukiyo-x86_64.AppImage target/appimage/Tsukiyo-x86_64.AppImage.sha256

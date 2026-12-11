@@ -819,7 +819,7 @@ Compatibility should be classified rather than treated as binary.
 |---|---|---|
 | Standard Mihon | Standard source interfaces | Required |
 | Tachiyomi legacy | Older source interfaces | Investigate |
-| Keiyoushi | Common extension repository packages | Required where supported |
+| Community repositories | Common extension repository packages | Required where supported |
 | TachiyomiX | Newer source API variations | Investigate |
 | Komikku-specific | Delegated/custom sources | Separate milestone |
 | Custom Android APIs | Non-standard dependencies | Best effort |
@@ -1820,7 +1820,7 @@ Tasks:
 
 Deliverable:
 
-`compatibility-report.md`
+A local compatibility report (`*-report.md`, git-ignored: it names the sources tested).
 
 Acceptance:
 
@@ -2208,7 +2208,6 @@ tsukiyo/
 │
 └── docs/
     ├── architecture.md
-    ├── compatibility-report.md
     ├── backend-api.md
     ├── appimage.md
     └── decisions/
@@ -2402,7 +2401,7 @@ A one-place summary of what the app does today. Details, verification notes and 
 
 - `packaging/appimage/build.sh` builds a ~294 MB Type 2 AppImage with the bundled JRE and Suwayomi; `docker-build.sh` for an Ubuntu 24.04 baseline (not yet run).
 - `scripts/download-backend.sh` (pinned backend + JRE), `scripts/run-backend.sh` (backend alone), `scripts/install-desktop.sh` (build the AppImage and install a per-user launcher).
-- Unit tests across 12 modules (`cargo test`); `tests/backend/compat.py` extension compatibility check (results in `docs/compatibility-report.md`). Dev hooks: `MD_SIZE=WxH`, `MD_MEASURE=1`, reader dev actions `key:<name>` / `drag:<dx>:<dy>`.
+- Unit tests across 12 modules (`cargo test`); `tests/backend/compat.py` extension compatibility check (results stay local in a git-ignored `*-report.md`). Dev hooks: `MD_SIZE=WxH`, `MD_MEASURE=1`, reader dev actions `key:<name>` / `drag:<dx>:<dy>`.
 
 ## 28.9 Actual repository layout
 
@@ -2415,7 +2414,7 @@ resources/   style.css, fonts/, foliate-js/ (vendored), reader/ (reader.html, br
 packaging/   appimage/ (AppRun, build.sh, docker-build.sh, desktop entry, icon)
 scripts/     download-backend.sh, run-backend.sh, install-desktop.sh
 tests/       backend/compat.py
-docs/        SPEC.md, compatibility-report.md, TODO.md (planned AI upscaling)
+docs/        SPEC.md, TODO.md (planned AI upscaling)
 ```
 
 ## 28.10 Planned
@@ -2595,7 +2594,7 @@ Not done or not verified:
 - Clean-distro tests (§20.4).
 - AVIF beyond what GTK decodes, and PDF rendering, which is delegated to Zathura. RAR5 has no sample-file test (no RAR encoder here); it relies on libarchive 3.8 support.
 - Cloudflare challenge solving: no tested source triggered one. WebView-dependent sources work through KCEF.
-- Komikku-specific extensions: none exist yet. A real Komikku backup restores fully into Suwayomi, and 164/165 entries resolve to Keiyoushi extensions (see compatibility-report.md).
+- Komikku-specific extensions: none exist yet. A real Komikku backup restores fully into Suwayomi, and 164/165 entries resolve to standard Mihon/Tachiyomi extensions.
 - The download screen polls instead of using the GraphQL subscription.
 
 ## Research status

@@ -3,6 +3,3 @@ contact_links:
   - name: Security vulnerability
     url: https://github.com/FelipeCalderaro/Tsukiyo/security/advisories/new
     about: Report privately, not in a public issue.
-  - name: A source or extension is broken
-    url: https://github.com/keiyoushi/extensions-source/issues
-    about: If a source fails in every app (Mihon too), report it to the extension's maintainers.

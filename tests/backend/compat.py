@@ -2,7 +2,7 @@
 """Phase 0 compatibility probe (SPEC §7.5): run one extension APK end to end through a running Suwayomi.
 
 usage: compat.py STORE_INDEX_URL PKG_NAME QUERY [--backend http://127.0.0.1:4567]
-Prints one markdown row for docs/compatibility-report.md. Exit 1 if any step failed.
+Prints one markdown row for a local, git-ignored *-report.md (it names sources; don't commit it). Exit 1 if any step failed.
 """
 import argparse, json, sys, time, urllib.request
 

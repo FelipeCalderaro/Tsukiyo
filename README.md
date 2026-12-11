@@ -101,7 +101,7 @@ packaging/appimage/build.sh          # AppImage for this machine's Linux version
 packaging/appimage/docker-build.sh   # AppImage for Ubuntu 24.04 and newer distros (needs Docker)
 ```
 
-Under the hood it's a Rust + GTK 4/libadwaita app. It runs [Suwayomi Server](https://github.com/Suwayomi/Suwayomi-Server) as a private background service to execute extensions, and renders ebooks with [foliate-js](https://github.com/johnfactotum/foliate-js). Design and status notes are in [docs/SPEC.md](docs/SPEC.md); tested sources are in [docs/compatibility-report.md](docs/compatibility-report.md).
+Under the hood it's a Rust + GTK 4/libadwaita app. It runs [Suwayomi Server](https://github.com/Suwayomi/Suwayomi-Server) as a private background service to execute extensions, and renders ebooks with [foliate-js](https://github.com/johnfactotum/foliate-js). Design and status notes are in [docs/SPEC.md](docs/SPEC.md).
 
 ## Status
 

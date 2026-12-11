@@ -49,7 +49,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn(bool)>) {
         if *r.borrow() {
             mutate(&c, "mutation{stopDownloader(input:{}){clientMutationId}}", json!({}));
         } else {
-            // Times out harmlessly when the queue drains before STARTED is reported (see compatibility-report.md).
+            // Times out harmlessly when the queue drains before STARTED is reported (seen in extension compatibility runs).
             c.run(|cl| cl.gql("mutation{startDownloader(input:{}){clientMutationId}}", json!({})).or_else(|e| if e.to_string().contains("Timed out") { Ok(json!(null)) } else { Err(e) }), |_| ());
         }
     });

@@ -70,6 +70,14 @@ The interface follows the **Quiet Atelier** design system: warm matte surfaces, 
 
 PRs are merged once CI passes and a maintainer approves.
 
+## Releasing (maintainers)
+
+1. Bump `version` in `Cargo.toml`, run `cargo build` so `Cargo.lock` follows, and move the `[Unreleased]` notes in `CHANGELOG.md` under the new version.
+2. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+3. The **Release** workflow checks that the tag matches `Cargo.toml`, runs the tests, builds the AppImage on Ubuntu 24.04, and publishes a GitHub release with the AppImage and its SHA-256. Tags with a suffix (`v0.2.0-rc1`) become pre-releases.
+
+Extension compatibility reports (`*-report.md`) name the sources tested. They are git-ignored, so keep them local.
+
 ## License
 
 Tsukiyo is licensed under [GPL-3.0-or-later](LICENSE). By contributing, you agree that your contributions are licensed under the same terms. Bundled third-party components are listed in [LICENSE-THIRD-PARTY.md](LICENSE-THIRD-PARTY.md). Add an entry there if you vendor something new.
