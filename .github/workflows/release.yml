@@ -4,6 +4,8 @@ name: Release
 # to that tag's release, creating the release if there isn't one yet.
 # "Run workflow" (manual): with a tag, builds that tag and attaches the AppImage to its release (e.g. to redo a
 # failed run); without one, a dry run that only attaches the AppImage to the workflow run.
+# The tag sets the version: Cargo.toml/Cargo.lock are stamped with it for the build, and after a successful release
+# the same change is committed to main (or, if main only accepts pull requests, proposed on a release/version-* branch).
 on:
   push:
     tags: ["v*"]
@@ -16,6 +18,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
   appimage:
@@ -29,11 +32,12 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: Tag matches Cargo.toml version
+      - name: Version from tag
         if: env.PUBLISH == 'true'
         run: |
-          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          [ "$TAG" = "v$v" ] || { echo "Tag $TAG != Cargo.toml version v$v"; exit 1; }
+          case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "Tag $TAG is not vMAJOR.MINOR.PATCH[-suffix]"; exit 1;; esac
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          scripts/set-version.sh "${TAG#v}"
 
       - name: System libraries and packaging tools
         run: |
@@ -75,3 +79,23 @@ jobs:
             pre=; case "$TAG" in *-*) pre=--prerelease;; esac  # v0.2.0-rc1 → pre-release
             gh release create "$TAG" $pre --title "Tsukiyo ${TAG#v}" --generate-notes $files
           fi
+
+      - name: Commit version to main
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch -q origin main
+          git switch -q -C version-bump origin/main
+          scripts/set-version.sh "$VERSION"
+          if git diff --quiet; then echo "main already at $VERSION"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -am "Set version to $VERSION (released as $TAG)"
+          if git push -q origin HEAD:main; then echo "Committed $VERSION to main"; exit 0; fi
+          # main only takes pull requests: propose the change instead.
+          branch="release/version-$VERSION"
+          git push -q -f origin HEAD:"$branch"
+          gh pr create --base main --head "$branch" --title "Set version to $VERSION" \
+            --body "Released as $TAG. Sets Cargo.toml and Cargo.lock to the released version." \
+            || echo "::warning::Could not open a pull request (Actions may not be allowed to). Open one from $branch: https://github.com/$GITHUB_REPOSITORY/compare/main...$branch"
