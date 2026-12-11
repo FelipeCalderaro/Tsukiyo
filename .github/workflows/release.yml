@@ -44,7 +44,7 @@ jobs:
 
       - name: Attach to run (dry run)
         if: github.event_name != 'push'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: Tsukiyo-x86_64.AppImage
           path: target/appimage/Tsukiyo-x86_64.AppImage*
