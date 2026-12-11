@@ -217,7 +217,7 @@ pub fn open(ctx: &Ctx, path: PathBuf) {
                 r.set_activatable(true);
                 let (w, cfi) = (web.clone(), crate::s(&b["cfi"]));
                 r.connect_activated(move |_| js(&w, format!("md.goTo({})", json!(cfi))));
-                let del = gtk::Button::builder().icon_name("user-trash-symbolic").valign(gtk::Align::Center).build();
+                let del = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text("Remove bookmark").valign(gtk::Align::Center).build();
                 del.add_css_class("flat");
                 let (c, k, rr) = (ctx.clone(), bm_key.clone(), r.clone());
                 del.connect_clicked(move |_| {

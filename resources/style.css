@@ -278,6 +278,9 @@ box.segmented > button:checked { background: @qa_raised; color: @qa_text; box-sh
 .page-placeholder.failed label.folio { font-style: normal; font-family: "Geist", sans-serif; font-weight: 600; color: @qa_text; }
 .page-placeholder.failed label.caption { color: @qa_brick; }
 
+/* toolbar icon clusters: separate targets, 4 px apart (8 px for touch on narrow windows) */
+box.icon-group { border-spacing: 4px; }
+window.narrow box.icon-group { border-spacing: 8px; }
 /* narrow windows (touch): controls grow from 36 to 44 px */
 window.narrow button:not(.chip):not(.compact):not(.tag):not(.small-link):not(.continue):not(.circular),
 window.narrow entry, window.narrow searchentry, window.narrow spinbutton:not(.vertical),

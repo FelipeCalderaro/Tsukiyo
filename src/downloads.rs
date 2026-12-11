@@ -54,7 +54,12 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn(bool)>) {
         }
     });
     let c = ctx.clone();
-    clear.connect_clicked(move |_| mutate(&c, "mutation{clearDownloader(input:{}){clientMutationId}}", json!({})));
+    clear.connect_clicked(move |_| {
+        let c2 = c.clone();
+        crate::confirm(&c, "Clear the download queue?", "Queued chapters are removed. Chapters already downloaded stay.", "Clear queue", move || {
+            mutate(&c2, "mutation{clearDownloader(input:{}){clientMutationId}}", json!({}))
+        });
+    });
 
     // Only re-render the queue when it changed, so buttons don't flicker under the pointer.
     let last_sig = Rc::new(RefCell::new("\u{0}".to_string())); // never a real signature, so the first poll renders (empty queue too)
@@ -141,8 +146,11 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn(bool)>) {
                             del.add_css_class("flat");
                             let (c, rr) = (ctx2.clone(), r.clone());
                             del.connect_clicked(move |_| {
-                                rr.set_sensitive(false);
-                                mutate(&c, "mutation($i:Int!){deleteDownloadedChapter(input:{id:$i}){clientMutationId}}", json!({"i": cid}));
+                                let (c2, rr) = (c.clone(), rr.clone());
+                                crate::confirm(&c, "Delete this download?", "The file is removed from this computer. You can download it again.", "Delete", move || {
+                                    rr.set_sensitive(false);
+                                    mutate(&c2, "mutation($i:Int!){deleteDownloadedChapter(input:{id:$i}){clientMutationId}}", json!({"i": cid}));
+                                });
                             });
                             r.add_suffix(&del);
                             done.append(&r);

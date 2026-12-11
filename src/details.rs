@@ -442,7 +442,7 @@ fn fill(ctx: &Ctx, content: &gtk::Box, bottom: &gtk::ActionBar, m: &Value, extra
     a.connect_activate(move |_, _| gtk::UriLauncher::new(&url).launch(Some(&win), gio::Cancellable::NONE, |_| ()));
     group.add_action(&a);
     content.insert_action_group("details", Some(&group));
-    actions.append(&gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&more).build());
+    actions.append(&gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("More actions").menu_model(&more).build());
     // FlowBox stretches children to its column width; keep buttons their natural size.
     let mut child = actions.first_child();
     while let Some(c) = child {
@@ -568,22 +568,30 @@ fn fill(ctx: &Ctx, content: &gtk::Box, bottom: &gtk::ActionBar, m: &Value, extra
             if ids.is_empty() {
                 return c2.toast("Nothing to do");
             }
+            let (rl, c3, n, patch) = (rl.clone(), c2.clone(), ids.len(), patch.clone());
+            let run = move || {
+                if tip == "Delete downloads" {
+                    for i in &ids {
+                        let _ = std::fs::remove_file(cache_dir().join("chapters").join(format!("{i}.cbz")));
+                    }
+                }
+                let vars = if patch.is_null() { json!({"ids": ids}) } else { json!({"ids": ids, "p": patch}) };
+                let (rl, c4) = (rl.clone(), c3.clone());
+                c3.run(move |c| {
+                    c.gql(q, vars)?;
+                    if q.contains("enqueue") {
+                        let _ = c.gql("mutation{startDownloader(input:{}){clientMutationId}}", json!({}));
+                    } else if q == upd {
+                        c.track_progress(id)?;
+                    }
+                    Ok(())
+                }, move |_| { c4.toast(tip.to_string()); rl(false) });
+            };
             if tip == "Delete downloads" {
-                for i in &ids {
-                    let _ = std::fs::remove_file(cache_dir().join("chapters").join(format!("{i}.cbz")));
-                }
+                crate::confirm(&c2, &format!("Delete {n} downloaded chapter{}?", if n == 1 { "" } else { "s" }), "The files are removed from this computer. You can download them again.", "Delete", run);
+            } else {
+                run();
             }
-            let vars = if patch.is_null() { json!({"ids": ids}) } else { json!({"ids": ids, "p": patch}) };
-            let (rl, c3) = (rl.clone(), c2.clone());
-            c2.run(move |c| {
-                c.gql(q, vars)?;
-                if q.contains("enqueue") {
-                    let _ = c.gql("mutation{startDownloader(input:{}){clientMutationId}}", json!({}));
-                } else if q == upd {
-                    c.track_progress(id)?;
-                }
-                Ok(())
-            }, move |_| { c3.toast(tip.to_string()); rl(false) });
         });
     }
     // Scrolls rather than forcing a minimum window width (a hidden revealer still reserves its width).
@@ -740,11 +748,14 @@ fn fill(ctx: &Ctx, content: &gtk::Box, bottom: &gtk::ActionBar, m: &Value, extra
         add("copy", Box::new(move || { let c3 = c2.clone(); chapter_cbz(&c2, cid, move |p| { gdk::Display::default().unwrap().clipboard().set_text(&p.display().to_string()); c3.toast("Path copied") }) }));
         let (c2, rl) = (ctx.clone(), reload.clone());
         add("delete", Box::new(move || {
-            let _ = std::fs::remove_file(cache_dir().join("chapters").join(format!("{cid}.cbz")));
-            mutate(&c2, "mutation($i:Int!){deleteDownloadedChapter(input:{id:$i}){clientMutationId}}", json!({"i": cid}), { let rl = rl.clone(); move || rl(false) })
+            let (c3, rl) = (c2.clone(), rl.clone());
+            crate::confirm(&c2, "Delete this download?", "The file is removed from this computer. You can download it again.", "Delete", move || {
+                let _ = std::fs::remove_file(cache_dir().join("chapters").join(format!("{cid}.cbz")));
+                mutate(&c3, "mutation($i:Int!){deleteDownloadedChapter(input:{id:$i}){clientMutationId}}", json!({"i": cid}), { let rl = rl.clone(); move || rl(false) })
+            })
         }));
         r.insert_action_group("ch", Some(&g));
-        let mb = gtk::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&menu).valign(gtk::Align::Center).build();
+        let mb = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("Chapter actions").menu_model(&menu).valign(gtk::Align::Center).build();
         mb.add_css_class("flat");
         r.add_suffix(&mb);
         list.append(&r);

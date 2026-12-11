@@ -110,7 +110,15 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
                     let (c, pkg, data, name) = (ctx.clone(), pkg.clone(), data.clone(), s(&e["name"]));
                     let op = op.to_string();
                     let (key, store) = (s(&e["extensionStore"]["signingKey"]), s(&e["extensionStore"]["name"]));
+                    let armed = Rc::new(std::cell::Cell::new(false)); // Uninstall: set once the dialog is confirmed
                     b.connect_clicked(move |b| {
+                        if op == "uninstall" && !armed.replace(false) {
+                            let (a, b2) = (armed.clone(), b.clone());
+                            return crate::confirm(&c, &format!("Uninstall {name}?"), "Its sources disappear from Browse. Series in your library keep their read progress.", "Uninstall", move || {
+                                a.set(true);
+                                b2.emit_clicked();
+                            });
+                        }
                         // Komikku extension trust: installing from a repository asks once to trust its signing key.
                         if op == "install" && !key.is_empty() && !pref_list(&c, TRUSTED_KEYS).contains(&key) {
                             let d = adw::AlertDialog::new(Some("Trust this repository?"), Some(&format!("Extensions run code on this computer. Install from \"{store}\" (signing key {}…)?", key.chars().take(16).collect::<String>())));

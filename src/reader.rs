@@ -1469,6 +1469,9 @@ pub fn debug_action(a: &str) {
         r.mode.set(parse(&MODES, m, Mode::Single));
         return r.apply_mode();
     }
+    if a == "bars" {
+        return r.hide_bars(false); // show the bars even when "hide bars" is on (screenshots)
+    }
     if a == "rtl" || a == "ltr" {
         r.rtl.set(a == "rtl");
         return r.render(false);
