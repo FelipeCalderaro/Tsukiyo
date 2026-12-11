@@ -169,17 +169,14 @@ pub fn global(ctx: &Ctx, pick: Option<Pick>, initial: &str, lang_hint: Option<St
     let pinned_only = gtk::ToggleButton::builder().label("Pinned only").tooltip_text("Search only sources pinned in Browse").active(!pinned(ctx).is_empty()).build();
     let status = gtk::Label::builder().xalign(0.0).build();
     status.add_css_class("dim-label");
-    let results = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).margin_top(6).margin_bottom(12).margin_start(12).margin_end(12).build();
+    let results = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(24).margin_top(8).margin_bottom(48).build();
     let bar = crate::wrap_bar(6);
-    bar.set_margin_start(12);
-    bar.set_margin_end(12);
-    bar.set_margin_top(6);
+    bar.set_margin_top(24);
     bar.append(&entry);
     bar.append(&lang);
     bar.append(&pinned_only);
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
     root.append(&bar);
-    status.set_margin_start(12);
     root.append(&status);
     let empty = adw::StatusPage::builder().icon_name("system-search-symbolic").title("Search every source").description("Results appear per source as they arrive. Pin sources in Browse to search only those.").vexpand(true).build();
     let stack = gtk::Stack::new();
@@ -264,20 +261,19 @@ pub fn global(ctx: &Ctx, pick: Option<Pick>, initial: &str, lang_hint: Option<St
             r(&q);
         }
     });
-    (root.upcast(), run)
+    let (b, st, r) = (bar.clone(), status.clone(), results.clone());
+    (crate::narrow_bin(&root, 600.0, move |bp| crate::page_margins(bp, &[b.upcast_ref(), st.upcast_ref(), r.upcast_ref()])).upcast(), run)
 }
 
 /// Feed: latest updates from the sources the user added to the feed (Komikku "Feed" tab).
 pub fn feed(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
-    let results = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).margin_top(6).margin_bottom(12).margin_start(12).margin_end(12).build();
+    let results = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(24).margin_top(8).margin_bottom(48).build();
     let status = gtk::Label::builder().xalign(0.0).hexpand(true).build();
     status.add_css_class("dim-label");
     let edit = gtk::Button::with_label("Edit feed…");
     let refresh = gtk::Button::builder().icon_name("view-refresh-symbolic").tooltip_text("Refresh feed").build();
     let bar = crate::wrap_bar(6);
-    bar.set_margin_start(12);
-    bar.set_margin_end(12);
-    bar.set_margin_top(6);
+    bar.set_margin_top(24);
     bar.append(&status);
     bar.append(&refresh);
     bar.append(&edit);
@@ -334,7 +330,8 @@ pub fn feed(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     add.connect_clicked(move |_| edit_dialog());
     let l = load.clone();
     refresh.connect_clicked(move |_| l());
-    (root.upcast(), load)
+    let (b, r) = (bar.clone(), results.clone());
+    (crate::narrow_bin(&root, 600.0, move |bp| crate::page_margins(bp, &[b.upcast_ref(), r.upcast_ref()])).upcast(), load)
 }
 
 /// Checklist of sources saved as a JSON id list in pref `key` (feed sources, pinned sources).

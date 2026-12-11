@@ -36,13 +36,15 @@ link:hover { color: @qa_text; }
 
 /* ---- buttons: 36 px, 8 px corners; hover mixes 8% text into the fill, press 14% */
 button {
-  min-height: 36px; border-radius: 8px; padding: 0 14px; font-weight: 500;
+  min-height: 36px; border-radius: 8px; padding: 0 16px; font-weight: 500;
   background: @qa_well; color: @qa_text; border: none; box-shadow: none;
   transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1), color 120ms cubic-bezier(0.2, 0, 0, 1);
 }
 button:hover { background-color: mix(@qa_well, @qa_text, 0.08); }
 button:active { background-color: mix(@qa_well, @qa_text, 0.14); }
 button.image-button { padding: 0; min-width: 36px; }
+/* large: the one primary call to action on a page (Start reading) */
+button.pill { min-height: 44px; padding: 0 22px; border-radius: 8px; font-size: 15px; }
 button.suggested-action { background: @qa_accent_bg; color: @qa_accent_fg; font-weight: 550; }
 button.suggested-action:hover { background: mix(@qa_accent_bg, @qa_accent_fg, 0.08); }
 button.suggested-action:active { background: mix(@qa_accent_bg, @qa_accent_fg, 0.14); }
@@ -56,6 +58,8 @@ menubutton.flat > button, row button.flat {
 }
 button.flat:hover, headerbar button:not(.suggested-action):not(.destructive-action):hover, row button.flat:hover,
 menubutton.flat > button:hover { background: @qa_well; color: @qa_text; }
+/* flat text buttons (Cancel) read as Text; flat icons stay Text 2 until hovered */
+button.flat.text-button:not(.small-link) { color: @qa_text; }
 button:checked, menubutton > button:checked, button.flat:checked { background: @qa_well; color: @qa_text; }
 *:focus-visible { outline: 2px solid @qa_accent; outline-offset: 2px; }
 button:focus-visible { outline: 2px solid @qa_accent; outline-offset: 2px; }
@@ -78,20 +82,23 @@ viewswitcherbar button:checked { background: @qa_well; }
 viewswitcherbar button:checked label { font-weight: 600; }
 /* segmented control: buttons in a well, the current one raised on a hairline */
 stackswitcher { background: @qa_well; border-radius: 10px; padding: 3px; }
-stackswitcher button { min-height: 30px; padding: 0 10px; border-radius: 7px; background: transparent; color: @qa_text2; font-size: 13px; }
+stackswitcher button { min-height: 30px; padding: 0 12px; border-radius: 7px; background: transparent; color: @qa_text2; font-size: 13px; }
 stackswitcher button:hover { background: transparent; color: @qa_text; }
 stackswitcher button:checked { background: @qa_raised; color: @qa_text; font-weight: 550; box-shadow: 0 0 0 1px @qa_rule; }
 
 dropdown > button, combobox > box > button { min-height: 36px; }
+/* dropdowns read as fields: view fill, edge hairline */
+dropdown:not(.flat) > button { background: @qa_view; box-shadow: inset 0 0 0 1px @qa_edge; padding: 0 10px 0 12px; }
+dropdown:not(.flat) > button:hover { background: mix(@qa_view, @qa_text, 0.08); }
 dropdown > button label, row.combo .subtitle { font-weight: 500; }
 
 /* ---- fields: view fill, edge hairline, accent ring on focus */
 entry, spinbutton:not(.vertical), searchbar entry, searchentry {
   min-height: 36px; border-radius: 8px; background: @qa_view; color: @qa_text;
-  border: 1px solid @qa_edge; box-shadow: none; outline: none;
+  border: 1px solid @qa_edge; box-shadow: none; outline: none; padding: 0 12px;
 }
 entry:focus-within, spinbutton:focus-within, searchentry:focus-within {
-  border-color: @qa_accent; outline: 2px solid alpha(@qa_accent, 0.35); outline-offset: 1px;
+  border-color: @qa_accent; outline: 2px solid @qa_accent_soft; outline-offset: 0;
 }
 entry placeholder, entry > text > placeholder, searchentry > text > placeholder { color: @qa_text2; }
 row.entry, row.spin { background: transparent; }
@@ -162,14 +169,14 @@ popover > contents, popover.menu > contents {
   box-shadow: 0 0 0 1px @qa_rule, 0 12px 32px @qa_shade;
 }
 popover > arrow { background: @qa_raised; border: 1px solid @qa_rule; }
-popover.menu modelbutton { min-height: 36px; padding: 0 10px; border-radius: 6px; }
+popover.menu modelbutton { min-height: 36px; padding: 0 10px; border-radius: 8px; }
 popover.menu modelbutton:hover { background: @qa_well; }
 popover.menu separator { margin: 4px 0; }
 dialog.floating > sheet, window.dialog, messagedialog, alertdialog > sheet {
   background: @qa_raised; border-radius: 12px; box-shadow: 0 0 0 1px @qa_rule, 0 12px 32px @qa_shade;
 }
 toast {
-  background: @qa_raised; color: @qa_text; border-radius: 10px; font-size: 14px; min-height: 44px;
+  background: @qa_raised; color: @qa_text; border-radius: 10px; font-size: 14px; min-height: 44px; padding: 0 8px 0 16px;
   box-shadow: 0 0 0 1px @qa_rule, 0 12px 32px @qa_shade;
 }
 /* banner for in-page work: well fill, 8 px corners */
@@ -188,11 +195,11 @@ scale > trough > slider {
   background: @qa_raised; min-width: 18px; min-height: 18px; border-radius: 999px; margin: -7px;
   box-shadow: 0 0 0 1px @qa_edge, 0 1px 3px @qa_shade;
 }
-switch { border-radius: 999px; background: @qa_rule; border: none; }
+switch { border-radius: 999px; background: @qa_edge; border: none; padding: 2px; }
 switch:checked { background: @qa_accent_bg; }
-switch > slider { background: @qa_raised; border-radius: 999px; box-shadow: 0 1px 2px @qa_shade; }
+switch > slider { background: @qa_raised; border-radius: 999px; box-shadow: 0 1px 2px @qa_shade; min-width: 18px; min-height: 18px; margin: 0; }
 check, radio { border: 1px solid @qa_edge; background: @qa_view; }
-check { border-radius: 4px; }
+check { border-radius: 3px; }
 check:checked, radio:checked { background: @qa_accent_bg; border-color: @qa_accent_bg; color: @qa_accent_fg; }
 spinner { color: @qa_accent; }
 
@@ -210,7 +217,7 @@ toolbarview.reader-chrome > revealer > windowhandle, toolbarview.reader-chrome >
 .picked overlay.cover, overlay.cover.picked { outline: 2px solid @qa_accent; outline-offset: 2px; }
 .picked label.cover-title { color: @qa_accent; }
 /* filter chips toggle (accent-soft when on) */
-button.chip { min-height: 30px; padding: 0 10px; border-radius: 6px; font-size: 13px; font-weight: 500; background: @qa_well; color: @qa_text; }
+button.chip { min-height: 30px; padding: 0 12px; border-radius: 6px; font-size: 13px; font-weight: 500; background: @qa_well; color: @qa_text; }
 button.chip:checked { background: @qa_accent_soft; color: @qa_accent; font-weight: 550; }
 /* a control whose filter is in effect */
 button.accent { background: @qa_accent_soft; color: @qa_accent; }
@@ -264,3 +271,16 @@ viewswitcher.narrow button label { font-size: 11px; }
 box.segmented { background: @qa_well; border-radius: 10px; padding: 3px; }
 box.segmented > button { min-height: 30px; min-width: 32px; padding: 0; border-radius: 7px; background: transparent; color: @qa_text2; }
 box.segmented > button:checked { background: @qa_raised; color: @qa_text; box-shadow: 0 0 0 1px @qa_rule; }
+/* page placeholder while a page image loads: a faint page silhouette (works over any reader surface), spinner, folio */
+.page-placeholder { background: rgba(128, 120, 108, 0.12); border-radius: 3px; }
+.page-placeholder spinner { color: @qa_accent; }
+.page-placeholder label.folio { font-size: 14px; }
+.page-placeholder.failed label.folio { font-style: normal; font-family: "Geist", sans-serif; font-weight: 600; color: @qa_text; }
+.page-placeholder.failed label.caption { color: @qa_brick; }
+
+/* narrow windows (touch): controls grow from 36 to 44 px */
+window.narrow button:not(.chip):not(.compact):not(.tag):not(.small-link):not(.continue):not(.circular),
+window.narrow entry, window.narrow searchentry, window.narrow spinbutton:not(.vertical),
+window.narrow popover.menu modelbutton { min-height: 44px; }
+window.narrow button.image-button:not(.circular) { min-width: 44px; }
+window.narrow stackswitcher button, window.narrow box.segmented > button, window.narrow viewswitcher button { min-height: 38px; }

@@ -121,7 +121,7 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
     let g = adw::PreferencesGroup::builder().title("Reader").description("Defaults for every series. A series can override its mode on its page (Mode: …) or in the reader, which remembers mode, direction and fit per series.").build();
     g.add(&combo(ctx, "Default reading mode (all media)", "md.reader.mode", &[("auto", "Auto: vertical for webtoon strips"), ("single", "Single page"), ("double", "Double page"), ("vertical", "Vertical scroll")], "auto"));
     g.add(&combo(ctx, "Direction", "md.reader.dir", &[("rtl", "Right to left (manga)"), ("ltr", "Left to right")], "rtl"));
-    g.add(&combo(ctx, "Scaling", "md.reader.fit", &[("width", "Fit width"), ("page", "Fit page"), ("height", "Fit height"), ("original", "Original size")], "width"));
+    g.add(&combo(ctx, "Scaling", "md.reader.fit", &[("page", "Fit page (whole page)"), ("width", "Fit width"), ("height", "Fit height"), ("original", "Original size")], "page"));
     g.add(&switch(ctx, "Skip chapters marked read", "Next/previous chapter jumps over read chapters", crate::chapters::SKIP_READ, false));
     g.add(&switch(ctx, "Skip filtered chapters", "Next/previous chapter follows the series' chapter filters (e.g. scanlators)", crate::chapters::SKIP_FILTERED, true));
     g.add(&switch(ctx, "Skip duplicate chapters", "One chapter per number, preferring the scanlator you're reading", crate::chapters::SKIP_DUPES, false));

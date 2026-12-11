@@ -128,9 +128,21 @@ pub fn boxed_list() -> gtk::ListBox {
     l
 }
 
-/// Centered, width-clamped column for list screens.
-pub fn column(child: &impl IsA<gtk::Widget>) -> adw::Clamp {
-    adw::Clamp::builder().maximum_size(900).child(child).margin_top(16).margin_bottom(32).margin_start(24).margin_end(24).build()
+/// Quiet Atelier page margin: 32 px on desktop, 16 px once `bp` applies.
+pub fn page_margins(bp: &adw::Breakpoint, widgets: &[&gtk::Widget]) {
+    for w in widgets {
+        w.set_margin_start(32);
+        w.set_margin_end(32);
+        bp.add_setter(*w, "margin-start", Some(&16.to_value()));
+        bp.add_setter(*w, "margin-end", Some(&16.to_value()));
+    }
+}
+
+/// Centered, width-clamped column for list screens: 24 / 32 / 48 page padding, 16 sides below 600 px.
+pub fn column(child: &impl IsA<gtk::Widget>) -> adw::BreakpointBin {
+    let clamp = adw::Clamp::builder().maximum_size(900).child(child).margin_top(24).margin_bottom(48).build();
+    let c = clamp.clone();
+    narrow_bin(&clamp, 600.0, move |bp| page_margins(bp, &[c.upcast_ref()]))
 }
 
 pub fn s(v: &Value) -> String {
@@ -295,7 +307,13 @@ pub fn icon_group(buttons: &[&gtk::Widget]) -> gtk::Box {
 
 pub fn flowbox() -> gtk::FlowBox {
     // Up to 40 columns: grids add columns as the window widens instead of spreading a few covers apart.
-    gtk::FlowBox::builder().homogeneous(true).max_children_per_line(40).selection_mode(gtk::SelectionMode::None).activate_on_single_click(true).valign(gtk::Align::Start).row_spacing(8).column_spacing(4).margin_top(8).margin_bottom(24).margin_start(16).margin_end(16).css_classes(["covers"]).build()
+    let fb = gtk::FlowBox::builder().homogeneous(true).max_children_per_line(40).selection_mode(gtk::SelectionMode::None).activate_on_single_click(true).valign(gtk::Align::Start).row_spacing(8).column_spacing(4).margin_top(8).margin_bottom(40).margin_start(24).margin_end(24).css_classes(["covers"]).build();
+    // Tiles carry 8 px padding: 24 + 8 = the 32 px page margin (16 when narrow); gaps read 24 rows / 20 columns.
+    let bp = narrow();
+    for p in ["margin-start", "margin-end"] {
+        bp.add_setter(&fb, p, Some(&8.to_value()));
+    }
+    fb
 }
 
 /// One-time move of data/config/cache from the pre-rename "manga-desktop" dirs.
@@ -564,6 +582,11 @@ fn show_main(ctx: &Ctx) {
     let bp = narrow();
     bp.add_setter(&header, "show-title", Some(&false.to_value()));
     bp.add_setter(&bar, "reveal", Some(&true.to_value()));
+    // `window.narrow` lets the stylesheet grow controls to 44 px touch targets.
+    let w = ctx.window.clone();
+    bp.connect_apply(move |_| w.add_css_class("narrow"));
+    let w = ctx.window.clone();
+    bp.connect_unapply(move |_| w.remove_css_class("narrow"));
     ctx.window.add_breakpoint(bp);
     ctx.nav.replace(&[adw::NavigationPage::builder().tag("main").title("Tsukiyo").child(&tv).build()]);
     refresh();

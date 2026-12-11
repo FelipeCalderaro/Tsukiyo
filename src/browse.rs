@@ -103,11 +103,10 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn(&str)>) {
     stack.set_visible_child_name("sources");
     let switcher = gtk::StackSwitcher::builder().stack(&stack).halign(gtk::Align::Start).build();
     // Narrow tiles: the switcher scrolls instead of setting the window's minimum width. The page margin sits outside
-    // the scroller so the control never runs to the window edge (24 px, 16 when narrow).
-    let switcher = gtk::ScrolledWindow::builder().child(&switcher).vscrollbar_policy(gtk::PolicyType::Never).propagate_natural_width(true).margin_top(16).margin_start(24).margin_end(24).build();
+    // the scroller so the control never runs to the window edge (32 px, 16 when narrow).
+    let switcher = gtk::ScrolledWindow::builder().child(&switcher).vscrollbar_policy(gtk::PolicyType::Never).propagate_natural_width(true).margin_top(24).build();
     let bp = crate::narrow();
-    bp.add_setter(&switcher, "margin-start", Some(&16.to_value()));
-    bp.add_setter(&switcher, "margin-end", Some(&16.to_value()));
+    crate::page_margins(&bp, &[switcher.upcast_ref()]);
     let feed_loaded = Rc::new(Cell::new(false));
     stack.connect_visible_child_name_notify(move |st| {
         if st.visible_child_name().as_deref() == Some("feed") && !feed_loaded.replace(true) {
@@ -153,10 +152,7 @@ fn source_view(ctx: &Ctx) -> gtk::Widget {
     let select = gtk::ToggleButton::builder().icon_name("selection-mode-symbolic").tooltip_text("Select several to add to the library").build();
     select.update_property(&[gtk::accessible::Property::Label("Select")]);
     // Two rows: which source (and its listings), then searching it.
-    let bar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(24).margin_end(24).margin_top(12).build();
-    for p in ["margin-start", "margin-end"] {
-        crate::narrow().add_setter(&bar, p, Some(&16.to_value()));
-    }
+    let bar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(16).build();
     let row1 = crate::wrap_bar(6);
     source.set_hexpand(true);
     let icons = crate::icon_group(&[pin.upcast_ref(), settings.upcast_ref(), select.upcast_ref()]);
@@ -171,7 +167,8 @@ fn source_view(ctx: &Ctx) -> gtk::Widget {
     bar.append(&row1);
     bar.append(&row2);
     // Saved searches as chips under the bar.
-    let chips = gtk::Box::builder().spacing(6).margin_start(24).margin_end(24).margin_top(4).visible(false).build();
+    let chips = gtk::Box::builder().spacing(6).margin_top(8).visible(false).build();
+    crate::page_margins(&crate::narrow(), &[bar.upcast_ref(), chips.upcast_ref()]);
     let grid = flowbox();
     let more = gtk::Button::builder().label("Load more").halign(gtk::Align::Center).margin_bottom(12).visible(false).build();
     let spinner = gtk::Spinner::builder().spinning(true).width_request(32).height_request(32).margin_top(24).visible(false).build();

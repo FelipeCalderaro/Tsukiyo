@@ -524,8 +524,10 @@ struct R {
     vclamp: adw::Clamp,
     vbox: gtk::Box,
     vpics: RefCell<Vec<gtk::Picture>>,
-    spinner: gtk::Spinner,
-    error: gtk::Label,
+    /// Paged modes: placeholder over the view while the shown page loads, or its error with Retry.
+    slot: PageSlot,
+    /// Vertical mode: one placeholder over each page's picture (parallel to `vpics`).
+    vslots: RefCell<Vec<PageSlot>>,
     title: adw::WindowTitle,
     scale: gtk::Scale,
     page_label: gtk::Label,
@@ -671,6 +673,9 @@ impl R {
                         me.insert(i, t);
                     }
                     Err(e) => {
+                        if let Some(slot) = me.vslots.borrow().get(i) {
+                            slot.failed(i, &e);
+                        }
                         me.failed.borrow_mut().insert(i, e);
                     }
                 }
@@ -702,10 +707,19 @@ impl R {
     fn render(self: &Rc<Self>, from_end: bool) {
         let shown = self.shown(self.cur.get());
         let tex: Option<Vec<gdk::Texture>> = shown.iter().map(|&i| self.cached(i)).collect();
-        let err = shown.iter().find_map(|i| self.failed.borrow().get(i).cloned());
-        self.error.set_visible(err.is_some());
-        self.error.set_text(&err.map(|e| format!("Page failed to load: {e}")).unwrap_or_default());
-        self.spinner.set_visible(tex.is_none() && !self.error.is_visible());
+        let err = shown.iter().find_map(|&i| self.failed.borrow().get(&i).map(|e| (i, e.clone())));
+        let n = self.n();
+        match (&err, &tex) {
+            (Some((i, e)), _) => self.slot.failed(*i, e),
+            (None, None) => self.slot.loading(&page_caption(&shown, n)),
+            _ => self.slot.hide(),
+        }
+        // The placeholder stands alone: don't leave the previous page drawn under it (and don't page-flip from a
+        // page that is no longer shown).
+        if err.is_some() || tex.is_none() {
+            self.view.set_pages(vec![], false, false);
+            self.last_shown.borrow_mut().clear();
+        }
         if let Some(mut t) = tex {
             if self.rtl.get() {
                 t.reverse();
@@ -898,6 +912,9 @@ impl R {
         p.set_paintable(t);
         // Unloaded pages keep their height so the layout doesn't jump.
         let Some(t) = t else { return };
+        if let Some(slot) = self.vslots.borrow().get(i) {
+            slot.hide();
+        }
         let new_h = (self.column_width() * t.height() as f64 / t.width().max(1) as f64).round() as i32;
         p.set_size_request(-1, new_h);
         // Keep the viewport steady when a page above it changes height.
@@ -921,13 +938,36 @@ impl R {
         while let Some(c) = self.vbox.first_child() {
             self.vbox.remove(&c);
         }
-        let pics: Vec<gtk::Picture> = (0..self.n())
+        let n = self.n();
+        let mut slots = Vec::with_capacity(n);
+        let pics: Vec<gtk::Picture> = (0..n)
             .map(|i| {
                 let p = gtk::Picture::builder().can_shrink(true).content_fit(gtk::ContentFit::Contain).height_request((self.column_width() * 1.45) as i32).alternative_text(format!("Page {}", i + 1)).build();
-                self.vbox.append(&p);
+                // Each unloaded page shows a placeholder (spinner + folio) in its slot until its image arrives.
+                let slot = PageSlot::new(false);
+                match self.failed.borrow().get(&i) {
+                    Some(e) => slot.failed(i, e),
+                    None if self.cached(i).is_none() => slot.loading(&page_caption(&[i], n)),
+                    None => slot.hide(),
+                }
+                let weak = Rc::downgrade(self);
+                slot.retry.connect_clicked(move |_| {
+                    if let Some(me) = weak.upgrade() {
+                        me.failed.borrow_mut().remove(&i);
+                        if let Some(s) = me.vslots.borrow().get(i) {
+                            s.loading(&page_caption(&[i], me.n()));
+                        }
+                        me.request(i);
+                    }
+                });
+                let o = gtk::Overlay::builder().child(&p).build();
+                o.add_overlay(&slot.root);
+                self.vbox.append(&o);
+                slots.push(slot);
                 p
             })
             .collect();
+        *self.vslots.borrow_mut() = slots;
         self.vclamp.set_maximum_size(webtoon_cap(&self.ctx));
         self.vclamp.set_tightening_threshold(webtoon_cap(&self.ctx));
         for (i, p) in pics.iter().enumerate() {
@@ -1012,8 +1052,9 @@ impl R {
                 self.mark_read(old); // scrolled past a whole chapter
             }
             self.cur.set(cur);
-            self.schedule_save();
         }
+        // Debounced: also catches scrolling within one page (e.g. down to the chapter's end).
+        self.schedule_save();
         // Continuous reading: start loading the next chapter while the last pages are on screen.
         if n > 0 && cur + 3 >= n {
             self.maybe_append();
@@ -1042,8 +1083,7 @@ impl R {
         }
         self.stack.set_visible_child_name(if v { "vertical" } else { "paged" });
         if v {
-            self.spinner.set_visible(false);
-            self.error.set_visible(false);
+            self.slot.hide();
             self.build_vertical();
             let f = self.restore_frac.replace(0.0);
             self.scroll_to(self.cur.get(), f);
@@ -1101,11 +1141,16 @@ impl R {
         }
         let seg = self.seg_of(cur);
         let n = seg.len;
-        let last = self.shown(cur).last().copied().unwrap_or(cur) - seg.start;
+        let mut last = self.shown(cur).last().copied().unwrap_or(cur) - seg.start;
         // Vertical: save the page at the top of the viewport and how far into it the top is, which is exactly what
         // scroll_to restores (`cur` is probed lower down the viewport and would drift the position on every reopen).
         let (cur, frac) = if self.mode.get() == Mode::Vertical {
-            let top = self.vscroll.vadjustment().value();
+            let adj = self.vscroll.vadjustment();
+            let top = adj.value();
+            // The probe never reaches a short last page; the chapter's bottom edge being on screen means it's done.
+            if self.page_bounds(seg.start + n - 1).is_some_and(|(y, h)| top + adj.page_size() + 1.0 >= y + h) {
+                last = n - 1;
+            }
             (seg.start..seg.start + seg.len)
                 .find_map(|i| self.page_bounds(i).filter(|&(y, h)| top >= y && top < y + h).map(|(y, h)| (i, ((top - y) / h.max(1.0)).clamp(0.0, 1.0))))
                 .unwrap_or((cur, 0.0))
@@ -1141,7 +1186,7 @@ impl R {
         self.loading.borrow_mut().clear();
         self.failed.borrow_mut().clear();
         self.view.set_pages(vec![], false, false);
-        self.spinner.set_visible(true);
+        self.slot.loading("Opening chapter…");
         let (local, ch) = {
             let o = self.o.borrow();
             (o.local.clone(), o.chapters.get(o.index).map(|c| (c.id, if c.is_read { 0 } else { c.last_page })))
@@ -1476,19 +1521,16 @@ pub fn open(ctx: &Ctx, o: Open) {
             // "auto" (the default): start single-page, switch to vertical if the first page is a tall strip.
             let mode = get("mode");
             let auto = mode.is_empty() || mode == "auto";
-            build(&ctx2, o, parse(&MODES, &mode, Mode::Single), auto, get("dir") != "ltr", parse(&FITS, &get("fit"), Fit::Width));
+            build(&ctx2, o, parse(&MODES, &mode, Mode::Single), auto, get("dir") != "ltr", parse(&FITS, &get("fit"), Fit::Page)); // single/double: the whole page (or spread) fits width and height
         },
     );
 }
 
 fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     let view = PageView::new();
-    let spinner = gtk::Spinner::builder().spinning(true).width_request(48).height_request(48).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
-    let error = gtk::Label::builder().wrap(true).halign(gtk::Align::Center).valign(gtk::Align::Center).visible(false).build();
-    error.add_css_class("error");
+    let slot = PageSlot::new(true);
     let paged = gtk::Overlay::builder().child(&view).build();
-    paged.add_overlay(&spinner);
-    paged.add_overlay(&error);
+    paged.add_overlay(&slot.root);
     let vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
     // Threshold = maximum: no gradual "tightening" below the cap, so pages use the full width up to it.
     let vclamp = adw::Clamp::builder().child(&vbox).maximum_size(webtoon_cap(ctx)).tightening_threshold(webtoon_cap(ctx)).build();
@@ -1581,8 +1623,8 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
         vclamp,
         vbox,
         vpics: Default::default(),
-        spinner,
-        error,
+        slot: slot.clone(),
+        vslots: Default::default(),
         title,
         scale: scale.clone(),
         page_label,
@@ -1606,6 +1648,16 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
         speed: speed.clone(),
         paged_controls: vec![fit_dd.clone().upcast(), dir_dd.clone().upcast()],
         display_btn: display.0.clone(),
+    });
+    // Paged placeholder's Retry: forget the shown pages' errors and load them again.
+    let w = Rc::downgrade(&r);
+    slot.retry.connect_clicked(move |_| {
+        if let Some(me) = w.upgrade() {
+            for i in me.shown(me.cur.get()) {
+                me.failed.borrow_mut().remove(&i);
+            }
+            me.render(false);
+        }
     });
     let w = Rc::downgrade(&r);
     *view.imp().peek_src.borrow_mut() = Some(Box::new(move |side| w.upgrade()?.peek_spread(side)));
@@ -2355,6 +2407,8 @@ fn surface_bar_css(surface: &str) -> String {
 .reader-bar label, .reader-bar windowtitle .title {{ color: {text}; }}
 .reader-bar .subtitle, .reader-bar .folio, .reader-bar .dim-label {{ color: {text2}; }}
 .reader-bar label.mode-chip {{ background: {well}; color: {text2}; }}
+.page-placeholder label {{ color: {text2}; }}
+.page-placeholder.failed label.folio {{ color: {text}; }}
 .reader-bar button {{ color: {text2}; background: transparent; }}
 .reader-bar button:hover, .reader-bar button:checked {{ color: {text}; background: {well}; }}
 .reader-bar scale > trough {{ background: {rule}; }}
@@ -2371,5 +2425,88 @@ mod surface_tests {
         assert!(super::surface_bar_css("blackout").contains("#292826"));
         assert!(super::surface_bar_css("lamp").contains("#F8F7F3"));
         assert!(super::surface_bar_css("theme").is_empty());
+    }
+}
+
+/// "Page 12 of 40" / "Pages 12–13 of 40" for a placeholder (`shown` are 0-based indices).
+fn page_caption(shown: &[usize], n: usize) -> String {
+    match shown {
+        [a, b, ..] => format!("Pages {}–{} of {n}", a + 1, b + 1),
+        [a] => format!("Page {} of {n}", a + 1),
+        [] => "Loading…".into(),
+    }
+}
+
+/// Page placeholder (Quiet Atelier): a page-shaped, faintly tinted silhouette with 3 px corners, a spinner and an
+/// italic folio while the image loads; on failure it says which page failed and why, and offers Retry.
+#[derive(Clone)]
+struct PageSlot {
+    root: gtk::Box,
+    spinner: gtk::Spinner,
+    caption: gtk::Label,
+    detail: gtk::Label,
+    retry: gtk::Button,
+}
+
+impl PageSlot {
+    /// `silhouette`: paged modes draw a fixed 2:3 page shape centred in the view; vertical mode fills the page's slot.
+    fn new(silhouette: bool) -> Self {
+        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).valign(gtk::Align::Fill).build();
+        root.add_css_class("page-placeholder");
+        if silhouette {
+            root.set_size_request(240, 360);
+            root.set_halign(gtk::Align::Center);
+            root.set_valign(gtk::Align::Center);
+        }
+        let inner = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).valign(gtk::Align::Center).vexpand(true).halign(gtk::Align::Center).margin_start(16).margin_end(16).build();
+        let spinner = gtk::Spinner::builder().width_request(32).height_request(32).halign(gtk::Align::Center).build();
+        let caption = gtk::Label::builder().justify(gtk::Justification::Center).wrap(true).build();
+        caption.add_css_class("folio");
+        let detail = gtk::Label::builder().justify(gtk::Justification::Center).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).max_width_chars(24).visible(false).build();
+        detail.add_css_class("caption");
+        let retry = gtk::Button::builder().label("Retry").halign(gtk::Align::Center).visible(false).build();
+        retry.add_css_class("compact");
+        for w in [spinner.upcast_ref::<gtk::Widget>(), caption.upcast_ref(), detail.upcast_ref(), retry.upcast_ref()] {
+            inner.append(w);
+        }
+        root.append(&inner);
+        root.set_visible(false);
+        PageSlot { root, spinner, caption, detail, retry }
+    }
+
+    fn loading(&self, caption: &str) {
+        self.caption.set_label(caption);
+        self.spinner.set_spinning(true);
+        self.spinner.set_visible(true);
+        self.detail.set_visible(false);
+        self.retry.set_visible(false);
+        self.root.remove_css_class("failed");
+        self.root.set_visible(true);
+        self.root.update_property(&[gtk::accessible::Property::Label(&format!("Loading {}", caption.to_lowercase()))]);
+    }
+
+    fn failed(&self, i: usize, err: &str) {
+        self.caption.set_label(&format!("Page {} couldn't load", i + 1));
+        self.detail.set_label(err);
+        self.detail.set_visible(!err.is_empty());
+        self.spinner.set_spinning(false);
+        self.spinner.set_visible(false);
+        self.retry.set_visible(true);
+        self.root.add_css_class("failed");
+        self.root.set_visible(true);
+    }
+
+    fn hide(&self) {
+        self.spinner.set_spinning(false);
+        self.root.set_visible(false);
+    }
+}
+
+#[cfg(test)]
+mod slot_tests {
+    #[test]
+    fn captions() {
+        assert_eq!(super::page_caption(&[11], 40), "Page 12 of 40");
+        assert_eq!(super::page_caption(&[11, 12], 40), "Pages 12–13 of 40");
     }
 }

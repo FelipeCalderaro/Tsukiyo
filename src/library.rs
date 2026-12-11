@@ -131,7 +131,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     more.set_menu_model(Some(&menu));
 
     // Two rows: search + view actions, then the filters.
-    let bar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(24).margin_end(24).margin_top(16).build();
+    let bar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(24).build();
     // One toolbar row: search, category, then filters and sorting tucked into a popover (labelled with how many
     // filters are active) instead of a second row of dropdowns.
     let pop_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(6).margin_end(6).margin_top(6).margin_bottom(6).build();
@@ -149,12 +149,11 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     // Search + controls side by side; narrow tiles stack them (breakpoint below flips the orientation).
     let row1 = gtk::Box::builder().spacing(6).build();
     let controls = crate::wrap_bar(6);
-    category.set_hexpand(true);
     let icons = crate::icon_group(&[select.upcast_ref(), update.upcast_ref(), more.upcast_ref()]);
-    for w in [category.upcast_ref::<gtk::Widget>(), filters_btn.upcast_ref(), view_seg.upcast_ref(), icons.upcast_ref()] {
+    // The category dropdown stays out of the bar: chips drive it, and a hidden child would still hold a slot.
+    for w in [filters_btn.upcast_ref::<gtk::Widget>(), view_seg.upcast_ref(), icons.upcast_ref()] {
         controls.append(w);
     }
-    category.set_hexpand(false);
     row1.append(&search);
     row1.append(&controls);
     bar.append(&row1);
@@ -182,7 +181,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     let views = gtk::Stack::new();
     // Quiet Atelier: "Continue reading" cards sit above the cover grid (most recently read series with a next chapter).
     let cont_list = gtk::FlowBox::builder().homogeneous(true).min_children_per_line(1).max_children_per_line(2).selection_mode(gtk::SelectionMode::None).column_spacing(16).row_spacing(16).build();
-    let cont = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_top(24).margin_start(24).margin_end(24).visible(false).build();
+    let cont = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_top(24).visible(false).build();
     let cont_head = gtk::Label::builder().label("Continue reading").xalign(0.0).build();
     cont_head.add_css_class("eyebrow");
     cont.append(&cont_head);
@@ -191,11 +190,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     grid_page.append(&cont);
     grid_page.append(&grid);
     views.add_named(&scrolled(&grid_page), Some("grid"));
-    // Page margin: 24 on desktop, 16 below the narrow breakpoint (Quiet Atelier spacing).
-    for w in [bar.upcast_ref::<gtk::Widget>(), cont.upcast_ref()] {
-        bp.add_setter(w, "margin-start", Some(&16.to_value()));
-        bp.add_setter(w, "margin-end", Some(&16.to_value()));
-    }
+    crate::page_margins(&bp, &[bar.upcast_ref(), cont.upcast_ref()]);
     views.add_named(&scrolled(&crate::column(&list)), Some("list"));
     let empty = adw::StatusPage::builder().icon_name("view-grid-symbolic").title("Your library is empty").description("Add manga from Browse, or open a local file.").build();
     views.add_named(&empty, Some("empty"));
