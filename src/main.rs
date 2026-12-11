@@ -149,11 +149,13 @@ pub fn page_margins(bp: &adw::Breakpoint, widgets: &[&gtk::Widget]) {
     }
 }
 
-/// Centered, width-clamped column for list screens: 24 / 32 / 48 page padding, 16 sides below 600 px.
+/// Scrolling, centered, width-clamped column for list screens: 24 / 32 / 48 page padding, 16 sides below 600 px.
+/// The breakpoint bin sits outside the scroller: inside it, the bin's tiny minimum height would be all the viewport
+/// gives the content, so the page would be clipped instead of scrolling.
 pub fn column(child: &impl IsA<gtk::Widget>) -> adw::BreakpointBin {
     let clamp = adw::Clamp::builder().maximum_size(900).child(child).margin_top(24).margin_bottom(48).build();
     let c = clamp.clone();
-    narrow_bin(&clamp, 600.0, move |bp| page_margins(bp, &[c.upcast_ref()]))
+    narrow_bin(&scrolled(&clamp), 600.0, move |bp| page_margins(bp, &[c.upcast_ref()]))
 }
 
 pub fn s(v: &Value) -> String {
@@ -678,7 +680,7 @@ fn watch_library_updates(ctx: &Ctx) {
 
 /// Dev-only automation for headless checks: MD_TAB=browse, MD_MANGA=<id>, MD_READ=<manga>:<chapter>, MD_FILE=<path>,
 /// MD_ACTIONS=next,next,cycle,bars… (reader actions, 1/s), MD_SHOTS=<dir> (window PNG every 3 s), MD_CHAPTER_DIALOG=1 (with MD_MANGA), MD_GLOBAL=<query> (global search).
-/// MD_NO_ANIM=1 (animations off, as with the desktop's reduced-motion setting).
+/// MD_NO_ANIM=1 (animations off, as with the desktop's reduced-motion setting). MD_SCROLL=<px> (scroll the visible page).
 #[cfg(debug_assertions)]
 fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack, run_global: &dyn Fn(&str)) {
     let var = |k| std::env::var(k).ok();
@@ -712,6 +714,28 @@ fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack, run_global: &dyn Fn(&str)) {
     }
     if let Some(p) = var("MD_FILE") {
         library::open_local(ctx, p.into());
+    }
+    // MD_SCROLL=<px>: after 5 s, scroll the visible page's first scroller and print its range (scroll checks).
+    if let Some(px) = var("MD_SCROLL").and_then(|v| v.parse::<f64>().ok()) {
+        let nav = ctx.nav.clone();
+        glib::timeout_add_seconds_local_once(5, move || {
+            fn first(w: &gtk::Widget) -> Option<gtk::ScrolledWindow> {
+                if let Some(s) = w.downcast_ref::<gtk::ScrolledWindow>() {
+                    return Some(s.clone());
+                }
+                let mut c = w.first_child();
+                while let Some(x) = c {
+                    if let Some(s) = first(&x) { return Some(s) }
+                    c = x.next_sibling();
+                }
+                None
+            }
+            if let Some(sw) = nav.visible_page().and_then(|p| first(p.upcast_ref())) {
+                let a = sw.vadjustment();
+                a.set_value(px);
+                eprintln!("debug: scroll upper={} page={} value={}", a.upper(), a.page_size(), a.value());
+            }
+        });
     }
     // Dev-only: MD_NO_ANIM=1 turns animations off the way the desktop's reduced-motion switch does.
     if var("MD_NO_ANIM").is_some() {

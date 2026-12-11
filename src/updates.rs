@@ -1,6 +1,6 @@
 //! Updates (Komikku Updates tab): new chapters in library series, grouped by day then by series (J2K-style grouping),
 //! with a library-update progress banner and an "update errors" list that leads to migration.
-use crate::{Ctx, arr, boxed_list, column, details, row, s, scrolled};
+use crate::{Ctx, arr, boxed_list, column, details, row, s};
 use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
@@ -147,7 +147,7 @@ pub fn page(ctx: &Ctx, on_count: Rc<dyn Fn(u32)>) -> (gtk::Widget, Rc<dyn Fn()>)
         r();
         p(); // picks up an update already running (scheduled or started from Library)
     });
-    (scrolled(&column(&body)).upcast(), on_show)
+    (column(&body).upcast(), on_show)
 }
 
 fn show_errors(ctx: &Ctx, exp: &adw::ExpanderRow, rows: &Rc<RefCell<Vec<adw::ActionRow>>>, failed: &[&Value]) {
@@ -284,7 +284,7 @@ fn to_be_updated(ctx: &Ctx) {
     body.append(&list);
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&adw::HeaderBar::new());
-    tv.set_content(Some(&crate::scrolled(&crate::column(&body))));
+    tv.set_content(Some(&crate::column(&body)));
     ctx.nav.push(&adw::NavigationPage::builder().title("To be updated").child(&tv).build());
     let c2 = ctx.clone();
     ctx.run(

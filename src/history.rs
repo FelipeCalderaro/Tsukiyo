@@ -1,5 +1,5 @@
 //! Reading history (SPEC §14.1): backend chapters by lastReadAt, plus recently opened local files.
-use crate::{Ctx, arr, boxed_list, column, details, library, row, s, scrolled};
+use crate::{Ctx, arr, boxed_list, column, details, library, row, s};
 use adw::prelude::*;
 use gtk::glib;
 use serde_json::json;
@@ -122,5 +122,5 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
         });
         d.present(Some(&c.window));
     });
-    (scrolled(&column(&body)).upcast(), refresh)
+    (column(&body).upcast(), refresh)
 }
