@@ -27,7 +27,10 @@ window, dialog, popover, .background {
 statuspage label.title, statuspage label.title-1 {
   font-family: "Literata", "Noto Serif CJK JP", serif; font-size: 40px; font-weight: 400; letter-spacing: -0.01em;
 }
-.dim-label, row .subtitle, statuspage .description { color: @qa_text2; opacity: 1; }
+/* Secondary text is Text 2 at full strength: libadwaita's opacity dimming (.dimmed is 55%) falls under 4.5:1 on Paper. */
+.dim-label, .dimmed, row .subtitle, statuspage .description { color: @qa_text2; opacity: 1; }
+/* An unfocused window keeps a readable header: libadwaita fades it to 50%, which took Text 2 to 2.1:1 on Paper. */
+headerbar:backdrop > windowhandle { filter: none; }
 row .subtitle { font-size: 12px; font-weight: 500; font-feature-settings: "tnum"; }
 row .title { font-weight: 550; }
 .error { color: @qa_brick; }
