@@ -671,6 +671,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
         let rf = rf.clone();
         let c2 = c.clone();
         c.run(|cl| cl.gql("mutation{updateLibrary(input:{}){clientMutationId}}", json!({})), move |_| {
+            crate::library_update_started();
             c2.toast("Library update started — progress in Updates");
             rf()
         });

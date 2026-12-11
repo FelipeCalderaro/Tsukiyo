@@ -607,41 +607,57 @@ fn show_main(ctx: &Ctx) {
     debug_hooks(ctx, &stack, &*_run_global);
 }
 
-/// Desktop notification when a library update (manual or the backend's schedule) finishes with new chapters.
+thread_local! {
+    /// When the running library update started (Unix s), or None. Set by the poll below, or right away by
+    /// `library_update_started` so an update that finishes between two polls is still noticed.
+    static LIB_UPDATE_SINCE: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Call after starting a library update from the UI.
+pub fn library_update_started() {
+    LIB_UPDATE_SINCE.with(|s| if s.get().is_none() { s.set(Some(glib::real_time() / 1_000_000 - 5)) });
+}
+
+/// Desktop notification when a library update (manual or the backend's schedule) finishes with new chapters; it then
+/// pulls read progress from trackers for every tracked library series.
 /// ponytail: polls every 20 s; switch to the libraryUpdateStatusChanged subscription if latency matters.
 fn watch_library_updates(ctx: &Ctx) {
-    let started: Rc<std::cell::Cell<Option<i64>>> = Rc::default();
     let busy = Rc::new(std::cell::Cell::new(false));
     let ctx = ctx.clone();
     glib::timeout_add_seconds_local(20, move || {
         if busy.replace(true) {
             return glib::ControlFlow::Continue;
         }
-        let (started, busy, c2, client) = (started.clone(), busy.clone(), ctx.clone(), ctx.client.clone());
-        let since = started.get();
+        let (busy, c2, client) = (busy.clone(), ctx.clone(), ctx.client.clone());
+        let since = LIB_UPDATE_SINCE.with(|s| s.get());
         // Silent: a missed poll just waits for the next one (no error toasts every 20 s).
         glib::spawn_future_local(async move {
-            let r = gio::spawn_blocking(move || -> Result<(bool, (usize, usize), Option<Vec<u8>>)> {
+            let r = gio::spawn_blocking(move || -> Result<(bool, (usize, usize), Option<Vec<u8>>, usize)> {
                 let c = client;
                 let running = c.gql("{libraryUpdateStatus{jobsInfo{isRunning}}}", json!({}))?["libraryUpdateStatus"]["jobsInfo"]["isRunning"] == true;
                 let mut new = (0, 0);
-                let mut cover = None;
+                let (mut cover, mut synced) = (None, 0);
                 if let (false, Some(t)) = (running, since) {
+                    // Tracker is the source of truth: mark chapters it has read (the update may have just fetched them).
+                    synced = details::pull_tracking_library(&c).unwrap_or(0);
                     let ids: Vec<i64> = arr(&c.gql("{mangas(condition:{inLibrary:true}){nodes{id}}}", json!({}))?["mangas"]["nodes"]).iter().filter_map(|m| m["id"].as_i64()).collect();
                     let ch = arr(&c.gql("query($t:LongString!,$m:[Int!]!){chapters(filter:{fetchedAt:{greaterThan:$t},mangaId:{in:$m}}){nodes{mangaId manga{thumbnailUrl}}}}", json!({"t": t.to_string(), "m": ids}))?["chapters"]["nodes"]);
                     new = (ch.len(), ch.iter().map(|x| x["mangaId"].as_i64()).collect::<std::collections::HashSet<_>>().len());
                     // Komikku: the notification shows a cover.
                     cover = ch.first().and_then(|x| c.bytes(&s(&x["manga"]["thumbnailUrl"])).ok());
                 }
-                Ok((running, new, cover))
+                Ok((running, new, cover, synced))
             })
             .await;
             busy.set(false);
-            let Ok(Ok((running, (chapters, series), cover))) = r else { return };
+            let Ok(Ok((running, (chapters, series), cover, synced))) = r else { return };
             match (running, since) {
-                (true, None) => started.set(Some(glib::real_time() / 1_000_000 - 5)),
+                (true, None) => library_update_started(),
                 (false, Some(_)) => {
-                    started.set(None);
+                    LIB_UPDATE_SINCE.with(|s| s.set(None));
+                    if synced > 0 {
+                        c2.toast(format!("Read progress synced from trackers for {synced} series"));
+                    }
                     if chapters > 0 {
                         let n = gio::Notification::new("Library updated");
                         n.set_body(Some(&format!("{chapters} new chapter(s) in {series} series")));
