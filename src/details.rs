@@ -1397,12 +1397,37 @@ fn pull_tracking(c: &crate::backend::Client, manga_id: i64) -> crate::backend::R
             remote = remote.max(t["fetchTrack"]["trackRecord"]["lastChapterRead"].as_f64().unwrap_or(0.0));
         }
     }
-    let ids: Vec<i64> = arr(&v["manga"]["chapters"]["nodes"]).iter().filter(|ch| ch["isRead"] != true && ch["chapterNumber"].as_f64().is_some_and(|n| n >= 0.0 && n <= remote)).filter_map(|ch| ch["id"].as_i64()).collect();
+    let ids = unread_up_to(&arr(&v["manga"]["chapters"]["nodes"]), remote);
     if ids.is_empty() {
         return Ok(false);
     }
     c.gql("mutation($ids:[Int!]!){updateChapters(input:{ids:$ids,patch:{isRead:true}}){clientMutationId}}", json!({"ids": ids}))?;
     Ok(true)
+}
+
+/// Unread chapters numbered up to the tracker's last read chapter (unnumbered chapters, -1, are left alone).
+/// A tracker at 0 has nothing read, so a chapter 0 (prologue) stays unread too.
+fn unread_up_to(chapters: &[Value], remote: f64) -> Vec<i64> {
+    if remote <= 0.0 {
+        return vec![];
+    }
+    chapters.iter().filter(|ch| ch["isRead"] != true && ch["chapterNumber"].as_f64().is_some_and(|n| n >= 0.0 && n <= remote)).filter_map(|ch| ch["id"].as_i64()).collect()
+}
+
+/// After a library update: the tracker is the source of truth for progress, so every tracked library series gets
+/// `pull_tracking` (new chapters the update just fetched included). Returns how many series changed.
+/// Runs on a worker thread, one series per second so trackers' rate limits (AniList: 30–90 requests a minute) hold.
+/// ponytail: fixed 1 s pacing; read the tracker's rate-limit headers if large libraries need it faster.
+pub fn pull_tracking_library(c: &crate::backend::Client) -> crate::backend::Result<usize> {
+    let v = c.gql("{mangas(condition:{inLibrary:true}){nodes{id trackRecords{totalCount}}}}", json!({}))?;
+    let tracked = arr(&v["mangas"]["nodes"]).iter().filter(|m| m["trackRecords"]["totalCount"].as_i64().unwrap_or(0) > 0).filter_map(|m| m["id"].as_i64()).collect::<Vec<_>>();
+    let mut changed = 0;
+    for id in tracked {
+        // One series failing (source or tracker hiccup) doesn't stop the rest.
+        changed += pull_tracking(c, id).unwrap_or(false) as usize;
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    Ok(changed)
 }
 
 thread_local! {
@@ -1413,6 +1438,20 @@ thread_local! {
         }
         p
     };
+}
+
+#[cfg(test)]
+mod tracking_tests {
+    use serde_json::json;
+
+    #[test]
+    fn marks_unread_up_to_tracker() {
+        let ch = |id: i64, n: f64, read: bool| json!({"id": id, "chapterNumber": n, "isRead": read});
+        // Library read to 181, tracker says 182: 182 gets marked; 183 and the unnumbered chapter don't.
+        let chapters = [ch(1, 181.0, true), ch(2, 182.0, false), ch(3, 183.0, false), ch(4, -1.0, false), ch(5, 181.5, false), ch(6, 0.0, false)];
+        assert_eq!(super::unread_up_to(&chapters, 182.0), vec![2, 5, 6]);
+        assert!(super::unread_up_to(&chapters, 0.0).is_empty());
+    }
 }
 
 #[cfg(test)]

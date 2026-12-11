@@ -137,7 +137,10 @@ pub fn page(ctx: &Ctx, on_count: Rc<dyn Fn(u32)>) -> (gtk::Widget, Rc<dyn Fn()>)
     update.connect_clicked(move |b| {
         b.set_sensitive(false);
         let p = p.clone();
-        c.run(|cl| cl.gql("mutation{updateLibrary(input:{}){clientMutationId}}", json!({})), move |_| p());
+        c.run(|cl| cl.gql("mutation{updateLibrary(input:{}){clientMutationId}}", json!({})), move |_| {
+            crate::library_update_started();
+            p()
+        });
     });
     let (r, p) = (refresh.clone(), poll.clone());
     let on_show: Rc<dyn Fn()> = Rc::new(move || {

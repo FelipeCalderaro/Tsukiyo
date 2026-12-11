@@ -2473,7 +2473,7 @@ Implemented in `src/` (single crate, about 3.9k lines at first, ~12.6k now) and 
   | K8 | Fast browsing for big libraries | — (desktop, data already local) |
   | K9 | Grouped Updates tab | ✓ grouped by day and series |
   | K10 | Update notification with cover | ✓ |
-  | K11 | Two-way tracker sync | ✓ refreshing a series pulls tracker progress and marks chapters read |
+  | K11 | Two-way tracker sync | ✓ refreshing a series pulls tracker progress and marks chapters read; when a library update finishes (Update all, or the backend's schedule), every tracked library series does the same, one per second for rate limits. The tracker is the source of truth for progress: chapters up to its last read number are marked read (a tracker at 0 marks nothing); chapters read locally beyond it are left alone. |
   | K12 | Saved-search chips | ✓ |
   | K13 | Panorama cover | ✓ wide covers shown whole |
   | K14 | Merge several library entries | ✓ client-side (`md.merged` meta, combined chapter list) |
