@@ -196,7 +196,7 @@ pub fn open(ctx: &Ctx, path: PathBuf) {
     progress.set_range(0.0, 1.0);
     progress.set_increments(0.01, 0.05);
     let percent = gtk::Label::builder().width_chars(6).build();
-    percent.add_css_class("mono");
+    percent.add_css_class("folio"); // reading position: italic Literata, tabular (Quiet Atelier folio)
     let bottom = gtk::Box::builder().spacing(12).margin_start(12).margin_end(12).margin_top(6).margin_bottom(6).build();
     bottom.append(&progress);
     bottom.append(&percent);

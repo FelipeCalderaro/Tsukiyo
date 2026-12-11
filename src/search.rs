@@ -272,7 +272,8 @@ pub fn feed(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     status.add_css_class("dim-label");
     let edit = gtk::Button::with_label("Edit feed…");
     let refresh = gtk::Button::builder().icon_name("view-refresh-symbolic").tooltip_text("Refresh feed").build();
-    let bar = crate::wrap_bar(6);
+    // A plain row: a wrapping bar would keep a slot (and spacing) for the status label even while it's empty.
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     bar.set_margin_top(24);
     bar.append(&status);
     bar.append(&refresh);

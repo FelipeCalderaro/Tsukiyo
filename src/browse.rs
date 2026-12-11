@@ -116,6 +116,10 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn(&str)>) {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.append(&switcher);
     root.append(&stack);
+    // Dev only: MD_BROWSE=sources|global|feed picks the sub-page (screenshots).
+    if let (true, Ok(t)) = (cfg!(debug_assertions), std::env::var("MD_BROWSE")) {
+        stack.set_visible_child_name(&t);
+    }
     let st = stack.clone();
     let run: Rc<dyn Fn(&str)> = Rc::new(move |q: &str| {
         st.set_visible_child_name("global");

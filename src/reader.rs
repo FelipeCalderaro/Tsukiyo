@@ -1194,7 +1194,8 @@ impl R {
         let saved_local = local.as_ref().map(|p| self.ctx.pref(&format!("md.local.{}", p.display()), "0 0"));
         let weak = Rc::downgrade(self);
         let generation = self.generation.get();
-        self.ctx.run(
+        let weak_err = Rc::downgrade(self);
+        self.ctx.run_or(
             move |c| -> Result<(Pages, usize, f64, Option<(String, usize)>)> {
                 if let Some(p) = local {
                     let mut it = saved_local.as_deref().unwrap_or("0 0").split(' ');
@@ -1241,6 +1242,12 @@ impl R {
                     let w = Rc::downgrade(&me);
                     d.connect_response(Some("jump"), move |_, _| { if let Some(r) = w.upgrade() { r.go(page, false) } });
                     d.present(Some(&me.ctx.window));
+                }
+            },
+            // The chapter (or file) couldn't open: say so in the placeholder and offer Retry, instead of a spinner forever.
+            move |e| {
+                if let Some(me) = weak_err.upgrade().filter(|m| m.generation.get() == generation) {
+                    me.slot.chapter_failed(&e);
                 }
             },
         );
@@ -1656,6 +1663,9 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     let w = Rc::downgrade(&r);
     slot.retry.connect_clicked(move |_| {
         if let Some(me) = w.upgrade() {
+            if me.n() == 0 {
+                return me.load_chapter(false);
+            }
             for i in me.shown(me.cur.get()) {
                 me.failed.borrow_mut().remove(&i);
             }
@@ -2433,6 +2443,9 @@ mod surface_tests {
 
 /// "Page 12 of 40" / "Pages 12–13 of 40" for a placeholder (`shown` are 0-based indices).
 fn page_caption(shown: &[usize], n: usize) -> String {
+    if n == 0 {
+        return "Opening chapter…".into(); // nothing loaded yet: "Page 1 of 0" would be nonsense
+    }
     match shown {
         [a, b, ..] => format!("Pages {}–{} of {n}", a + 1, b + 1),
         [a] => format!("Page {} of {n}", a + 1),
@@ -2488,6 +2501,11 @@ impl PageSlot {
         self.root.update_property(&[gtk::accessible::Property::Label(&format!("Loading {}", caption.to_lowercase()))]);
     }
 
+    fn chapter_failed(&self, err: &str) {
+        self.failed(0, err);
+        self.caption.set_label("Chapter couldn't open");
+    }
+
     fn failed(&self, i: usize, err: &str) {
         self.caption.set_label(&format!("Page {} couldn't load", i + 1));
         self.detail.set_label(err);
@@ -2511,5 +2529,6 @@ mod slot_tests {
     fn captions() {
         assert_eq!(super::page_caption(&[11], 40), "Page 12 of 40");
         assert_eq!(super::page_caption(&[11, 12], 40), "Pages 12–13 of 40");
+        assert_eq!(super::page_caption(&[0], 0), "Opening chapter…");
     }
 }

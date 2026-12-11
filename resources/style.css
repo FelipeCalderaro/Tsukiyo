@@ -23,7 +23,8 @@ window, dialog, popover, .background {
 .numeric { font-feature-settings: "tnum"; }
 .mono, .monospace { font-family: "Geist Mono", monospace; font-feature-settings: "tnum"; }
 .folio { font-family: "Literata", serif; font-style: italic; font-size: 13px; font-feature-settings: "tnum"; color: @qa_text2; }
-statuspage > scrolledwindow > viewport > box > clamp > box > .title {
+/* empty states use Title 1 (Literata 400 · 40) */
+statuspage label.title, statuspage label.title-1 {
   font-family: "Literata", "Noto Serif CJK JP", serif; font-size: 40px; font-weight: 400; letter-spacing: -0.01em;
 }
 .dim-label, row .subtitle, statuspage .description { color: @qa_text2; opacity: 1; }
