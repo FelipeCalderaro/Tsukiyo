@@ -73,8 +73,9 @@ PRs are merged once CI passes and a maintainer approves.
 ## Releasing (maintainers)
 
 1. Bump `version` in `Cargo.toml`, run `cargo build` so `Cargo.lock` follows, and move the `[Unreleased]` notes in `CHANGELOG.md` under the new version.
-2. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
-3. The **Release** workflow checks that the tag matches `Cargo.toml`, runs the tests, builds the AppImage on Ubuntu 24.04, and publishes a GitHub release with the AppImage and its SHA-256. Tags with a suffix (`v0.2.0-rc1`) become pre-releases.
+2. Either push a tag (`git tag v0.2.0 && git push origin v0.2.0`), or publish a release on GitHub with a new `v0.2.0` tag. Either way, the tag starts the **Release** workflow.
+3. The workflow checks that the tag matches `Cargo.toml`, runs the tests, builds the AppImage on Ubuntu 24.04, and attaches the AppImage and its SHA-256 to the tag's release. If the release doesn't exist yet, it creates one with generated notes. Tags with a suffix (`v0.2.0-rc1`) become pre-releases.
+4. If a run fails, fix the cause on `main`, then go to **Actions → Release → Run workflow** and enter the tag. That rebuilds the tag and attaches the files to its existing release.
 
 Extension compatibility reports (`*-report.md`) name the sources tested. They are git-ignored, so keep them local.
 

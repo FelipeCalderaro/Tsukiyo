@@ -1,11 +1,18 @@
 name: Release
 
-# Push a tag like v0.1.0 to build the AppImage and publish a GitHub release with it.
-# "Run workflow" (manual) is a dry run: it builds the AppImage and attaches it to the run, without a release.
+# Push a tag like v0.1.0 (or publish a release on GitHub, which creates the tag) to build the AppImage and attach it
+# to that tag's release, creating the release if there isn't one yet.
+# "Run workflow" (manual): with a tag, builds that tag and attaches the AppImage to its release (e.g. to redo a
+# failed run); without one, a dry run that only attaches the AppImage to the workflow run.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and attach to its release (empty = dry run)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -14,14 +21,19 @@ jobs:
   appimage:
     # Ubuntu 24.04 is the release baseline (glibc 2.39, GTK 4.14, libadwaita 1.5), same as docker-build.sh.
     runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      PUBLISH: ${{ github.event_name == 'push' || inputs.tag != '' }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Tag matches Cargo.toml version
-        if: github.event_name == 'push'
+        if: env.PUBLISH == 'true'
         run: |
           v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          [ "${GITHUB_REF_NAME}" = "v$v" ] || { echo "Tag ${GITHUB_REF_NAME} != Cargo.toml version v$v"; exit 1; }
+          [ "$TAG" = "v$v" ] || { echo "Tag $TAG != Cargo.toml version v$v"; exit 1; }
 
       - name: System libraries and packaging tools
         run: |
@@ -43,7 +55,7 @@ jobs:
         run: sha256sum Tsukiyo-x86_64.AppImage > Tsukiyo-x86_64.AppImage.sha256
 
       - name: Attach to run (dry run)
-        if: github.event_name != 'push'
+        if: env.PUBLISH != 'true'
         uses: actions/upload-artifact@v5
         with:
           name: Tsukiyo-x86_64.AppImage
@@ -51,10 +63,15 @@ jobs:
           retention-days: 7
 
       - name: Publish release
-        if: github.event_name == 'push'
+        if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          pre=; case "$GITHUB_REF_NAME" in *-*) pre=--prerelease;; esac  # v0.2.0-rc1 → pre-release
-          gh release create "$GITHUB_REF_NAME" $pre --title "Tsukiyo ${GITHUB_REF_NAME#v}" --generate-notes \
-            target/appimage/Tsukiyo-x86_64.AppImage target/appimage/Tsukiyo-x86_64.AppImage.sha256
+          files="target/appimage/Tsukiyo-x86_64.AppImage target/appimage/Tsukiyo-x86_64.AppImage.sha256"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Release already made on GitHub (which is also what pushed the tag): keep its notes, add the files.
+            gh release upload "$TAG" $files --clobber
+          else
+            pre=; case "$TAG" in *-*) pre=--prerelease;; esac  # v0.2.0-rc1 → pre-release
+            gh release create "$TAG" $pre --title "Tsukiyo ${TAG#v}" --generate-notes $files
+          fi
