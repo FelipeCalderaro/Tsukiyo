@@ -28,7 +28,11 @@ statuspage label.title, statuspage label.title-1 {
   font-family: "Literata", "Noto Serif CJK JP", serif; font-size: 40px; font-weight: 400; letter-spacing: -0.01em;
 }
 /* Secondary text is Text 2 at full strength: libadwaita's opacity dimming (.dimmed is 55%) falls under 4.5:1 on Paper. */
-.dim-label, .dimmed, row .subtitle, statuspage .description { color: @qa_text2; opacity: 1; }
+/* libadwaita dims all of these with opacity (55%); each is Text 2 at full strength instead. */
+.dim-label, .dimmed, row .subtitle, row label.subtitle, statuspage .description, headerbar .subtitle, windowtitle .subtitle,
+entry > text > placeholder, spinbutton > text > placeholder, label.separator, row.expander image.expander-row-arrow {
+  color: @qa_text2; opacity: 1;
+}
 /* An unfocused window stays readable: libadwaita fades its bars to 50% (Text 2 fell to 2.1:1 on Paper). That fade is
    set on headerbars, toolbar-view bars, search bars, action bars and banners; all keep full strength. */
 headerbar:backdrop > windowhandle, toolbarview > .top-bar:backdrop > windowhandle, toolbarview > .bottom-bar:backdrop > windowhandle,
