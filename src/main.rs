@@ -128,6 +128,17 @@ pub fn boxed_list() -> gtk::ListBox {
     l
 }
 
+/// Destructive actions confirm in a dialog (Quiet Atelier; soft destructive button, Cancel is the default).
+pub fn confirm(ctx: &Ctx, heading: &str, body: &str, action: &str, f: impl Fn() + 'static) {
+    let d = adw::AlertDialog::new(Some(heading), Some(body));
+    d.add_responses(&[("cancel", "Cancel"), ("ok", action)]);
+    d.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
+    d.set_default_response(Some("cancel"));
+    d.set_close_response("cancel");
+    d.connect_response(Some("ok"), move |_, _| f());
+    d.present(Some(&ctx.window));
+}
+
 /// Quiet Atelier page margin: 32 px on desktop, 16 px once `bp` applies.
 pub fn page_margins(bp: &adw::Breakpoint, widgets: &[&gtk::Widget]) {
     for w in widgets {
@@ -296,9 +307,9 @@ pub fn wrap_bar(spacing: u32) -> gtk::FlowBox {
     gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).homogeneous(false).column_spacing(spacing).row_spacing(6).min_children_per_line(1).max_children_per_line(30).valign(gtk::Align::Start).build()
 }
 
-/// Icon buttons as one linked cluster, so a wrapping toolbar gives them one cell instead of a wide cell each.
+/// Icon buttons as one cluster, so a wrapping toolbar gives them one cell instead of a wide cell each.
 pub fn icon_group(buttons: &[&gtk::Widget]) -> gtk::Box {
-    let b = gtk::Box::builder().css_classes(["linked"]).halign(gtk::Align::Start).build();
+    let b = gtk::Box::builder().css_classes(["icon-group"]).halign(gtk::Align::Start).build(); // gap from CSS: 4 px, 8 when narrow
     for w in buttons {
         b.append(*w);
     }
@@ -650,7 +661,7 @@ fn watch_library_updates(ctx: &Ctx) {
 }
 
 /// Dev-only automation for headless checks: MD_TAB=browse, MD_MANGA=<id>, MD_READ=<manga>:<chapter>, MD_FILE=<path>,
-/// MD_ACTIONS=next,next,cycle… (reader actions, 1/s), MD_SHOTS=<dir> (window PNG every 3 s), MD_CHAPTER_DIALOG=1 (with MD_MANGA), MD_GLOBAL=<query> (global search).
+/// MD_ACTIONS=next,next,cycle,bars… (reader actions, 1/s), MD_SHOTS=<dir> (window PNG every 3 s), MD_CHAPTER_DIALOG=1 (with MD_MANGA), MD_GLOBAL=<query> (global search).
 /// MD_NO_ANIM=1 (animations off, as with the desktop's reduced-motion setting).
 #[cfg(debug_assertions)]
 fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack, run_global: &dyn Fn(&str)) {

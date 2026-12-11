@@ -23,7 +23,8 @@ window, dialog, popover, .background {
 .numeric { font-feature-settings: "tnum"; }
 .mono, .monospace { font-family: "Geist Mono", monospace; font-feature-settings: "tnum"; }
 .folio { font-family: "Literata", serif; font-style: italic; font-size: 13px; font-feature-settings: "tnum"; color: @qa_text2; }
-statuspage > scrolledwindow > viewport > box > clamp > box > .title {
+/* empty states use Title 1 (Literata 400 · 40) */
+statuspage label.title, statuspage label.title-1 {
   font-family: "Literata", "Noto Serif CJK JP", serif; font-size: 40px; font-weight: 400; letter-spacing: -0.01em;
 }
 .dim-label, row .subtitle, statuspage .description { color: @qa_text2; opacity: 1; }
@@ -278,6 +279,9 @@ box.segmented > button:checked { background: @qa_raised; color: @qa_text; box-sh
 .page-placeholder.failed label.folio { font-style: normal; font-family: "Geist", sans-serif; font-weight: 600; color: @qa_text; }
 .page-placeholder.failed label.caption { color: @qa_brick; }
 
+/* toolbar icon clusters: separate targets, 4 px apart (8 px for touch on narrow windows) */
+box.icon-group { border-spacing: 4px; }
+window.narrow box.icon-group { border-spacing: 8px; }
 /* narrow windows (touch): controls grow from 36 to 44 px */
 window.narrow button:not(.chip):not(.compact):not(.tag):not(.small-link):not(.continue):not(.circular),
 window.narrow entry, window.narrow searchentry, window.narrow spinbutton:not(.vertical),

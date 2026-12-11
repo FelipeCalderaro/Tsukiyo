@@ -455,13 +455,15 @@ impl Sections {
             let row = gtk::ListBoxRow::builder().child(&b).name(*name).build();
             sidebar.append(&row);
         }
-        sidebar.select_row(sidebar.row_at_index(0).as_ref());
+        // Dev only: MD_SETTINGS=<n> opens the n-th section (screenshots).
+        let first = if cfg!(debug_assertions) { std::env::var("MD_SETTINGS").ok().and_then(|v| v.parse().ok()).unwrap_or(0) } else { 0 };
         let st = self.stack.clone();
         sidebar.connect_row_selected(move |_, row| {
             if let Some(r) = row {
                 st.set_visible_child_name(&r.widget_name());
             }
         });
+        sidebar.select_row(sidebar.row_at_index(first).as_ref());
         let sb = sidebar.clone();
         self.stack.connect_visible_child_name_notify(move |st| {
             let i = st.visible_child_name().and_then(|n| SECTIONS.iter().position(|s| s.0 == n.as_str()));
