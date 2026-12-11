@@ -1,5 +1,5 @@
 //! Extension manager (SPEC §7.3, §14.5, §16.1): repositories, install/update/uninstall, compatibility warnings.
-use crate::{Ctx, arr, boxed_list, column, row, s, scrolled};
+use crate::{Ctx, arr, boxed_list, column, row, s};
 use adw::prelude::*;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -283,5 +283,5 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
             l(false)
         }
     });
-    scrolled(&column(&body)).upcast()
+    column(&body).upcast()
 }

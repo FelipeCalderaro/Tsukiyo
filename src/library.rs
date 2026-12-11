@@ -191,7 +191,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     grid_page.append(&grid);
     views.add_named(&scrolled(&grid_page), Some("grid"));
     crate::page_margins(&bp, &[bar.upcast_ref(), cont.upcast_ref()]);
-    views.add_named(&scrolled(&crate::column(&list)), Some("list"));
+    views.add_named(&crate::column(&list), Some("list"));
     let empty = adw::StatusPage::builder().icon_name("view-grid-symbolic").title("Your library is empty").description("Add manga from Browse, or open a local file.").build();
     views.add_named(&empty, Some("empty"));
 

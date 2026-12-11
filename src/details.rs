@@ -68,7 +68,7 @@ pub fn open(ctx: &Ctx, manga_id: i64) {
     // Fetching from the source can take a while (Cloudflare, slow sites): say so, and offer a retry when it fails.
     let banner = adw::Banner::new("");
     tv.add_top_bar(&banner);
-    tv.set_content(Some(&scrolled(&column(&content))));
+    tv.set_content(Some(&column(&content)));
     let bottom = gtk::ActionBar::builder().revealed(false).build();
     tv.add_bottom_bar(&bottom);
     // Narrow pages put the cover above the info. The header is rebuilt on every reload, so the breakpoint flips a
@@ -1246,7 +1246,7 @@ pub fn recommendations(ctx: &Ctx, m: &Value) {
     body.append(&list);
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&adw::HeaderBar::new());
-    tv.set_content(Some(&crate::scrolled(&crate::column(&body))));
+    tv.set_content(Some(&crate::column(&body)));
     ctx.nav.push(&adw::NavigationPage::builder().title(format!("Like {}", crate::title_of(m))).child(&tv).build());
     let anilist_id = arr(&m["trackRecords"]["nodes"]).iter().find(|t| s(&t["tracker"]["name"]) == "AniList").and_then(|t| s(&t["remoteId"]).parse::<i64>().ok());
     let (title, lang, c2) = (crate::title_of(m), s(&m["source"]["lang"]), ctx.clone());

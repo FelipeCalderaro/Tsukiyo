@@ -1,6 +1,6 @@
 //! Download queue (SPEC §13.1, §14.4): active/failed queue with controls, completed downloads, disk usage.
 use crate::backend::data_dir;
-use crate::{Ctx, arr, boxed_list, column, row, s, scrolled};
+use crate::{Ctx, arr, boxed_list, column, row, s};
 use adw::prelude::*;
 use gtk::glib;
 use serde_json::json;
@@ -181,7 +181,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn(bool)>) {
             }
         }
     });
-    (scrolled(&column(&body)).upcast(), active)
+    (column(&body).upcast(), active)
 }
 
 fn find_pb(row: &gtk::Widget) -> Option<gtk::ProgressBar> {
