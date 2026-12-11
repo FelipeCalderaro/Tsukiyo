@@ -23,6 +23,9 @@ pub fn pinned(ctx: &Ctx) -> Vec<String> {
 /// "Name [lang]", unless the name already carries its language ("Asura Scans (EN)").
 pub fn label(src: &Value) -> String {
     let name = s(&src["displayName"]);
+    if name.is_empty() {
+        return "Unknown source (not installed)".into(); // the series' extension was removed
+    }
     if name.ends_with(')') { name } else { format!("{name} [{}]", s(&src["lang"])) }
 }
 
