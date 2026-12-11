@@ -3,6 +3,11 @@ name = "tsukiyo"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
+description = "A native Linux reader for manga, webtoons, comics and ebooks"
+repository = "https://github.com/FelipeCalderaro/Tsukiyo"
+readme = "README.md"
+keywords = ["manga", "reader", "gtk4", "libadwaita", "ebook"]
+categories = ["multimedia::images"]
 
 [dependencies]
 adw = { version = "0.9.2", package = "libadwaita", features = ["v1_5"] }

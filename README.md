@@ -111,6 +111,10 @@ Early but complete for daily reading. Known gaps:
 - Extensions written specifically for Komikku aren't covered, because none have been published yet. Standard Mihon/Tachiyomi extensions work.
 - Sources that show an interactive Cloudflare challenge may need FlareSolverr (**Settings → Backend**).
 
+## Contributing
+
+Bug reports, source compatibility reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setting up a development build, where things live, the design rules and how to open a PR. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately as described in [SECURITY.md](SECURITY.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE). Bundled components and their licenses are listed in [LICENSE-THIRD-PARTY.md](LICENSE-THIRD-PARTY.md). Not affiliated with Mihon, Tachiyomi, Komikku, Suwayomi or any source site.
