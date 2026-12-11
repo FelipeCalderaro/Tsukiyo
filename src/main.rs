@@ -687,18 +687,21 @@ fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack, run_global: &dyn Fn(&str)) {
     if let Some(q) = var("MD_GLOBAL") {
         run_global(&q);
     }
-    // MD_DIALOG=stats | edit:<manga> | cover:<manga> | recs:<manga>
+    // MD_DIALOG=stats | upcoming | migrate[:<manga>] | edit:<manga> | cover:<manga> | recs:<manga>
     if let Some(d) = var("MD_DIALOG") {
         let (kind, id) = d.split_once(':').unwrap_or((&d, "0"));
         let (c, kind, id) = (ctx.clone(), kind.to_string(), id.parse::<i64>().unwrap_or(0));
         if kind == "stats" {
             stats::open(ctx);
+        } else if kind == "migrate" && id == 0 {
+            migrate::by_source(ctx, Rc::new(|| ()));
         } else if kind == "upcoming" {
             updates::debug_upcoming(ctx);
         } else {
             ctx.run(move |cl| Ok(cl.gql(details::Q, json!({"i": id}))?["manga"].take()), move |m| match kind.as_str() {
                 "edit" => details::edit_dialog(&c, &m, Rc::new(|_| ())),
                 "recs" => details::recommendations(&c, &m),
+                "migrate" => migrate::start(&c, vec![m], Rc::new(|| ())),
                 _ => details::cover_dialog(&c, &s(&m["thumbnailUrl"])),
             });
         }
@@ -714,6 +717,14 @@ fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack, run_global: &dyn Fn(&str)) {
     }
     if let Some(p) = var("MD_FILE") {
         library::open_local(ctx, p.into());
+    }
+    // MD_BACKDROP=1: after 2 s, show the window as unfocused (libadwaita's backdrop state), for contrast checks.
+    if var("MD_BACKDROP").is_some() {
+        let w = ctx.window.clone();
+        glib::timeout_add_seconds_local(2, move || {
+            w.set_state_flags(gtk::StateFlags::BACKDROP, false);
+            glib::ControlFlow::Continue
+        });
     }
     // MD_SCROLL=<px>: after 5 s, scroll the visible page's first scroller and print its range (scroll checks).
     if let Some(px) = var("MD_SCROLL").and_then(|v| v.parse::<f64>().ok()) {

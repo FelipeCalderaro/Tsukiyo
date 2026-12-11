@@ -741,7 +741,7 @@ impl R {
                 self.view.set_pages(t, from_end, self.rtl.get());
             }
             if let Some(e) = self.edges.borrow().get(&shown[0]) {
-                SMART_BG.with(|p| p.load_from_string(&format!(".reader, toolbarview.reader-chrome {{ background: rgb({},{},{}); }}", e[0], e[1], e[2])));
+                SMART_BG.with(|p| p.load_from_string(&smart_bg_css(*e)));
             }
             // Quiet Atelier page settle: the new page fades up from the paper like an e-ink refresh (--t-page 200 ms,
             // ease-out, no slide). Adw animations jump to their end when the desktop turns animations off (reduced
@@ -1468,13 +1468,19 @@ thread_local! {
     static CURRENT: RefCell<std::rc::Weak<R>> = RefCell::new(std::rc::Weak::new());
 }
 
-/// Dev-only: run a reader action on the open reader (MD_ACTIONS); "mode:<single|double|vertical>" switches mode.
+/// Dev-only: run a reader action on the open reader (MD_ACTIONS); "mode:<single|double|vertical>" switches mode,
+/// "surface:<paper|lamp|charcoal|blackout|auto>" the reader surface.
 #[cfg(debug_assertions)]
 pub fn debug_action(a: &str) {
     let Some(r) = CURRENT.with_borrow(|w| w.upgrade()) else { return };
     if let Some(m) = a.strip_prefix("mode:") {
         r.mode.set(parse(&MODES, m, Mode::Single));
         return r.apply_mode();
+    }
+    // "surface:<name>": try a reader surface in this process only (the saved preference is untouched).
+    if let Some(sf) = a.strip_prefix("surface:") {
+        r.ctx.prefs.borrow_mut().insert("md.reader.background".into(), sf.into());
+        return apply_display(&r.ctx);
     }
     if a == "bars" {
         return r.hide_bars(false); // show the bars even when "hide bars" is on (screenshots)
@@ -2406,6 +2412,14 @@ mod crop_tests {
     }
 }
 
+/// "Auto" surface: the page's edge colour, with Charcoal or Paper ink for text drawn on it (chapter dividers,
+/// placeholders) picked by the edge's luminance, so it stays readable whatever the app theme.
+fn smart_bg_css(e: [u8; 3]) -> String {
+    let lum = 0.2126 * f64::from(e[0]) + 0.7152 * f64::from(e[1]) + 0.0722 * f64::from(e[2]);
+    let ink = if lum < 128.0 { "#DAD4C8" } else { "#2B2925" };
+    format!(".reader, toolbarview.reader-chrome {{ background: rgb({},{},{}); }} .reader-page label.eyebrow, .page-placeholder label {{ color: {ink}; }}", e[0], e[1], e[2])
+}
+
 /// Bar colours for a reader surface ("" = follow the app theme). Values are the Quiet Atelier Paper/Charcoal tokens.
 fn surface_bar_css(surface: &str) -> String {
     // (raised, rule, text, text2, well, accent, shade)
@@ -2420,7 +2434,7 @@ fn surface_bar_css(surface: &str) -> String {
 .reader-bar label, .reader-bar windowtitle .title {{ color: {text}; }}
 .reader-bar .subtitle, .reader-bar .folio, .reader-bar .dim-label {{ color: {text2}; }}
 .reader-bar label.mode-chip {{ background: {well}; color: {text2}; }}
-.page-placeholder label {{ color: {text2}; }}
+.page-placeholder label, .reader-page label.eyebrow {{ color: {text2}; }}
 .page-placeholder.failed label.folio {{ color: {text}; }}
 .reader-bar button {{ color: {text2}; background: transparent; }}
 .reader-bar button:hover, .reader-bar button:checked {{ color: {text}; background: {well}; }}
@@ -2438,6 +2452,10 @@ mod surface_tests {
         assert!(super::surface_bar_css("blackout").contains("#292826"));
         assert!(super::surface_bar_css("lamp").contains("#F8F7F3"));
         assert!(super::surface_bar_css("theme").is_empty());
+        // Text on a fixed surface uses that surface's ink, not the app theme's.
+        assert!(super::surface_bar_css("charcoal").contains(".reader-page label.eyebrow { color: #ABA496; }"));
+        assert!(super::smart_bg_css([250, 250, 250]).contains("color: #2B2925"));
+        assert!(super::smart_bg_css([10, 10, 10]).contains("color: #DAD4C8"));
     }
 }
 

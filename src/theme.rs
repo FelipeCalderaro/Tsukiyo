@@ -102,12 +102,70 @@ pub fn register_fonts() {
     }
 }
 
+fn token(name: &str, dark: bool) -> &'static str {
+    COLORS.iter().find(|c| c.0 == name).map(|c| if dark { c.1 } else { c.2 }).unwrap_or("#ff00ff")
+}
+
+fn rgb(hex: &str) -> [f64; 3] {
+    let h = |i: usize| hex.get(i..i + 2).and_then(|v| u8::from_str_radix(v, 16).ok()).unwrap_or(0) as f64;
+    [h(1), h(3), h(5)]
+}
+
+fn hex([r, g, b]: [f64; 3]) -> String {
+    format!("#{:02X}{:02X}{:02X}", r.round() as u8, g.round() as u8, b.round() as u8)
+}
+
+/// WCAG contrast ratio of two colours.
+fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let lum = |c: [f64; 3]| {
+        let l = c.map(|v| {
+            let v = v / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        });
+        0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// A custom accent made safe for the current theme: (accent as text, accent fill, text on the fill). Any colour can
+/// be picked, so the text use is pulled toward the theme's Text until it reads at 4.5:1 on every ground, and the
+/// label on a fill is whichever of the light or dark ink reads better on it.
+fn custom_accent(c: &str, dark: bool) -> (String, String, String) {
+    let base = rgb(c);
+    let ink = rgb(token("qa_text", dark));
+    let grounds = ["qa_raised", "qa_view", "qa_window", "qa_well", "qa_accent_soft"].map(|g| rgb(token(g, dark)));
+    let mut text = base;
+    for i in 1..=10 {
+        if grounds.iter().all(|g| contrast(text, *g) >= 4.5) {
+            break;
+        }
+        let t = f64::from(i) / 10.0;
+        text = [0, 1, 2].map(|k| base[k] + (ink[k] - base[k]) * t);
+    }
+    let (light, dark_ink) = (rgb("#F8F7F3"), rgb("#2B2925"));
+    let (fg, mut fill) = if contrast(base, light) >= contrast(base, dark_ink) { (light, base) } else { (dark_ink, base) };
+    // Mid tones read at under 4.5:1 with either ink: deepen the fill under a light label until it does.
+    if contrast(fill, fg) < 4.5 {
+        for i in 1..=10 {
+            fill = base.map(|v| v * (1.0 - f64::from(i) * 0.06));
+            if contrast(fill, light) >= 4.5 {
+                break;
+            }
+        }
+        return (hex(text), hex(fill), "#F8F7F3".into());
+    }
+    (hex(text), hex(fill), hex(fg))
+}
+
 fn palette_css(dark: bool) -> String {
-    let custom = ACCENT.with_borrow(|a| a.clone());
-    let value = |token: &str| match (&custom, token) {
-        // Komikku custom theme colour replaces the Prussian accent (fills, links, focus).
-        (Some(c), "qa_accent" | "qa_accent_bg") => c.clone(),
-        _ => COLORS.iter().find(|c| c.0 == token).map(|c| if dark { c.1 } else { c.2 }).unwrap_or("#ff00ff").to_string(),
+    let custom = ACCENT.with_borrow(|a| a.as_deref().map(|c| custom_accent(c, dark)));
+    let value = |name: &str| match (&custom, name) {
+        // Komikku custom theme colour replaces the Prussian accent (fills, links, focus), kept readable.
+        (Some((text, ..)), "qa_accent") => text.clone(),
+        (Some((_, fill, _)), "qa_accent_bg") => fill.clone(),
+        (Some((.., fg)), "qa_accent_fg") => fg.clone(),
+        _ => token(name, dark).to_string(),
     };
     let mut css = String::new();
     for (name, ..) in COLORS {
@@ -187,5 +245,21 @@ mod tests {
         assert!(css.contains("--window-bg-color: #1C1B19;"));
         assert!(palette_css(false).contains("--accent-bg-color: #3A5A7A;"));
         assert!(!css.contains("#ff00ff"), "unmapped token");
+    }
+
+    /// Any custom accent stays readable in both themes, as text and as a fill with its label.
+    #[test]
+    fn custom_accent_is_readable() {
+        for c in ["#FFEE00", "#FFFFFF", "#000000", "#3A5A7A", "#E01B24", "#33D17A", "#9141AC", "#808080", "#FF7800", "#3584E4"] {
+            for dark in [false, true] {
+                let (text, fill, fg) = custom_accent(c, dark);
+                for g in ["qa_raised", "qa_view", "qa_window", "qa_well"] {
+                    assert!(contrast(rgb(&text), rgb(token(g, dark))) >= 4.5, "{c} text on {g} dark={dark}: {text}");
+                }
+                assert!(contrast(rgb(&fill), rgb(&fg)) >= 4.5, "{c} label {fg} dark={dark}");
+            }
+        }
+        // The design's own Prussian accent is left as picked on Paper.
+        assert_eq!(custom_accent("#3A5A7A", false).0, "#3A5A7A");
     }
 }

@@ -21,7 +21,11 @@ const css = s => `${FACES}
   html, body { background: ${THEMES[s.theme][0]} !important; color: ${THEMES[s.theme][1]} !important; }
   body { font-family: ${family(s.font)} !important; font-size: ${s.fontSize}% !important; }
   p, li, blockquote, dd { line-height: ${s.lineHeight} !important; }
-  a:link { color: ${THEMES[s.theme][2]}; }
+  /* A book's own text colours were set for white paper (grey on Paper/Lamp, black on Charcoal): text takes the
+     theme's ink, links the theme's link colour; on Charcoal, boxes a book paints white are cleared too. */
+  body *:not(a):not(a *) { color: inherit !important; }
+  ${s.theme === 'dark' ? 'body * { background-color: transparent !important; }' : ''}
+  a:link, a:visited, a * { color: ${THEMES[s.theme][2]} !important; }
   pre { white-space: pre-wrap !important; }`
 
 const flatten = (items, depth = 0) => (items ?? []).flatMap(i => [{ label: i.label?.trim() ?? '', href: i.href, depth }, ...flatten(i.subitems, depth + 1)])

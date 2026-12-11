@@ -88,7 +88,8 @@ impl Style {
             font_size: ctx.pref_n("md.ebook.font_size", 100) as u32,
             line_height: ctx.pref("md.ebook.line_height", "1.5").parse().unwrap_or(1.5),
             font: ctx.pref("md.ebook.font", "Literata"),
-            theme: ctx.pref("md.ebook.theme", if adw::StyleManager::default().is_dark() { "dark" } else { "light" }),
+            // Dev: MD_EBOOK_THEME=light|dark|sepia tries a theme without touching the saved one.
+            theme: std::env::var("MD_EBOOK_THEME").ok().filter(|_| cfg!(debug_assertions)).unwrap_or_else(|| ctx.pref("md.ebook.theme", if adw::StyleManager::default().is_dark() { "dark" } else { "light" })),
             flow: ctx.pref("md.ebook.flow", "paginated"),
             width: ctx.pref_n("md.ebook.width", 720) as u32,
         }

@@ -294,11 +294,12 @@ pub fn dialog(ctx: &Ctx, m: &Value, reload: Rc<dyn Fn(bool)>) {
     }
     display.add(&g);
 
-    let stack = adw::ViewStack::new();
+    // Text tabs: a view switcher wants an icon per page, and there's no fitting filter icon (it drew a missing-image glyph).
+    let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
     stack.add_titled(&filter, Some("filter"), "Filter");
     stack.add_titled(&sort, Some("sort"), "Sort");
     stack.add_titled(&display, Some("display"), "Display");
-    let header = adw::HeaderBar::builder().title_widget(&adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).build()).build();
+    let header = adw::HeaderBar::builder().title_widget(&gtk::StackSwitcher::builder().stack(&stack).build()).build();
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&header);
     tv.set_content(Some(&stack));
