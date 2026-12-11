@@ -29,8 +29,11 @@ statuspage label.title, statuspage label.title-1 {
 }
 /* Secondary text is Text 2 at full strength: libadwaita's opacity dimming (.dimmed is 55%) falls under 4.5:1 on Paper. */
 .dim-label, .dimmed, row .subtitle, statuspage .description { color: @qa_text2; opacity: 1; }
-/* An unfocused window keeps a readable header: libadwaita fades it to 50%, which took Text 2 to 2.1:1 on Paper. */
-headerbar:backdrop > windowhandle { filter: none; }
+/* An unfocused window stays readable: libadwaita fades its bars to 50% (Text 2 fell to 2.1:1 on Paper). That fade is
+   set on headerbars, toolbar-view bars, search bars, action bars and banners; all keep full strength. */
+headerbar:backdrop > windowhandle, toolbarview > .top-bar:backdrop > windowhandle, toolbarview > .bottom-bar:backdrop > windowhandle,
+searchbar > revealer > box:backdrop > *, actionbar > revealer > box:backdrop > *,
+banner > revealer > widget:backdrop > label, banner > revealer > widget:backdrop > button { filter: none; }
 row .subtitle { font-size: 12px; font-weight: 500; font-feature-settings: "tnum"; }
 row .title { font-weight: 550; }
 .error { color: @qa_brick; }
@@ -55,7 +58,8 @@ button.suggested-action:active { background: mix(@qa_accent_bg, @qa_accent_fg, 0
 /* destructive is soft, never a red slab; the confirm dialog carries the weight */
 button.destructive-action { background: @qa_brick_soft; color: @qa_brick; font-weight: 550; }
 button.destructive-action:hover { background: mix(@qa_brick_soft, @qa_brick, 0.10); }
-button:disabled { background: @qa_well; color: @qa_edge; }
+/* Disabled: no fill, a hairline outline, and Text 2 so the label still reads (5.9:1 on Paper). */
+button:disabled { background: transparent; box-shadow: inset 0 0 0 1px @qa_rule; color: @qa_text2; }
 button.flat, headerbar button:not(.suggested-action):not(.destructive-action), splitbutton.flat > button,
 menubutton.flat > button, row button.flat {
   background: transparent; color: @qa_text2;

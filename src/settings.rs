@@ -418,7 +418,7 @@ const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("General", "emblem-system-symbolic", &["Appearance"]),
     ("Library", "view-grid-symbolic", &["Library", "Categories", "Library updates", "Downloads"]),
     ("Reader", "view-paged-symbolic", &["Reader"]),
-    ("Tracking", "emblem-synchronizing-symbolic", &["Trackers", "Sync (SyncYomi)", "KOReader sync"]),
+    ("Tracking", "user-bookmarks-symbolic", &["Trackers", "Sync (SyncYomi)", "KOReader sync"]),
     ("Data", "drive-harddisk-symbolic", &["Backup &amp; restore", "Automatic backups", "Storage &amp; diagnostics"]),
     ("Server", "network-server-symbolic", &["Network", "OPDS feed", "Advanced"]),
 ];

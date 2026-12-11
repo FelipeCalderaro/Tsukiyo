@@ -718,6 +718,14 @@ fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack, run_global: &dyn Fn(&str)) {
     if let Some(p) = var("MD_FILE") {
         library::open_local(ctx, p.into());
     }
+    // MD_BACKDROP=1: after 2 s, show the window as unfocused (libadwaita's backdrop state), for contrast checks.
+    if var("MD_BACKDROP").is_some() {
+        let w = ctx.window.clone();
+        glib::timeout_add_seconds_local(2, move || {
+            w.set_state_flags(gtk::StateFlags::BACKDROP, false);
+            glib::ControlFlow::Continue
+        });
+    }
     // MD_SCROLL=<px>: after 5 s, scroll the visible page's first scroller and print its range (scroll checks).
     if let Some(px) = var("MD_SCROLL").and_then(|v| v.parse::<f64>().ok()) {
         let nav = ctx.nav.clone();
