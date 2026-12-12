@@ -12,6 +12,8 @@
 
 </div>
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/library-charcoal.png"><img src="docs/screenshots/library-paper.png" alt="Tsukiyo's library: a continue-reading shelf above a grid of covers"></picture></p>
+
 Tsukiyo keeps your comics and books in one library, remembers where you stopped, and gives you a reader built for both paged comics and long vertical strips. It's a GTK 4 / libadwaita app, ships as a single AppImage, works offline, and has no accounts and no telemetry.
 
 ## Features
@@ -24,6 +26,16 @@ Tsukiyo keeps your comics and books in one library, remembers where you stopped,
 - **Extensible.** Content comes from extensions compatible with the Mihon/Tachiyomi extension format. Tsukiyo ships with no extensions and no content.
 - **Backups.** Create and restore full backups, including `.tachibk` backups from compatible apps.
 - **Made for the desktop.** Keyboard-first, remappable shortcuts, light and dark themes, and layouts that work from narrow tiled windows to full screen.
+
+## Screenshots
+
+| | |
+|---|---|
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/details-charcoal.png"><img src="docs/screenshots/details-paper.png" alt="Series page with chapters and tracking"></picture><br>Series page with chapters and tracking | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/updates-charcoal.png"><img src="docs/screenshots/updates-paper.png" alt="Updates grouped by day"></picture><br>Updates grouped by day |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/reader-paged-charcoal.png"><img src="docs/screenshots/reader-paged-paper.png" alt="Paged comic reader"></picture><br>Paged comic reader | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/reader-webtoon-charcoal.png"><img src="docs/screenshots/reader-webtoon-paper.png" alt="Vertical scroll for long strips"></picture><br>Vertical scroll for long strips |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ebook-charcoal.png"><img src="docs/screenshots/ebook-paper.png" alt="Ebook reader in two columns"></picture><br>Ebook reader in two columns | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-charcoal.png"><img src="docs/screenshots/settings-paper.png" alt="Reader settings"></picture><br>Reader settings |
+
+Screenshots follow your GitHub theme: Paper (light) or Charcoal (dark). The cover and comic art shown is generated placeholder art; the ebook is *Alice's Adventures in Wonderland* (public domain).
 
 ## Install
 
