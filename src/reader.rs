@@ -1482,6 +1482,37 @@ pub fn debug_action(a: &str) {
         r.ctx.prefs.borrow_mut().insert("md.reader.background".into(), sf.into());
         return apply_display(&r.ctx);
     }
+    // "menu:<tooltip start>": open that menu button, e.g. "menu:Display" (screenshots of the popovers).
+    if let Some(n) = a.strip_prefix("menu:") {
+        fn walk(w: &gtk::Widget, out: &mut Vec<gtk::MenuButton>) {
+            if let Some(m) = w.downcast_ref::<gtk::MenuButton>() {
+                out.push(m.clone());
+            }
+            let mut c = w.first_child();
+            while let Some(x) = c {
+                walk(&x, out);
+                c = x.next_sibling();
+            }
+        }
+        let mut found = vec![];
+        if let Some(root) = r.view.root() {
+            walk(root.upcast_ref(), &mut found);
+        }
+        if let Some(m) = found.iter().rev().find(|m| m.tooltip_text().is_some_and(|t| t.starts_with(n))) {
+            m.popup();
+            // Popovers are their own surfaces, so the window shots miss them: save this one on its own.
+            if let (Some(dir), Some(p)) = (std::env::var_os("MD_SHOTS"), m.popover()) {
+                glib::timeout_add_seconds_local_once(2, move || {
+                    let snap = gtk::Snapshot::new();
+                    gtk::WidgetPaintable::new(Some(&p)).snapshot(&snap, p.width() as f64, p.height() as f64);
+                    if let (Some(node), Some(r)) = (snap.to_node(), p.renderer()) {
+                        let _ = r.render_texture(&node, None).save_to_png(std::path::Path::new(&dir).join("popover.png"));
+                    }
+                });
+            }
+        }
+        return;
+    }
     if a == "bars" {
         return r.hide_bars(false); // show the bars even when "hide bars" is on (screenshots)
     }
@@ -2441,9 +2472,20 @@ fn surface_bar_css(surface: &str) -> String {
 .reader-bar scale > trough {{ background: {rule}; }}
 .reader-bar scale > trough > highlight {{ background: {accent}; }}
 .reader-bar scale > trough > slider {{ background: {raised}; }}
-"
+{POPOVER_RESET}"
     )
 }
+
+/// GTK puts a menu button's popover under it in the CSS tree, so every `.reader-bar …` rule above also reaches the
+/// Display and mode popovers, which keep the app theme's surface: put the app's own colours back inside them.
+const POPOVER_RESET: &str = ".reader-bar popover label, .reader-bar popover checkbutton { color: @qa_text; }
+.reader-bar popover button { color: @qa_text; background: @qa_well; }
+.reader-bar popover button:hover, .reader-bar popover button:checked { color: @qa_text; background: mix(@qa_well, @qa_text, 0.08); }
+.reader-bar popover dropdown > button { background: @qa_view; box-shadow: inset 0 0 0 1px @qa_edge; }
+.reader-bar popover scale > trough { background: @qa_rule; }
+.reader-bar popover scale > trough > highlight { background: @qa_accent; }
+.reader-bar popover scale > trough > slider { background: @qa_raised; }
+";
 
 #[cfg(test)]
 mod surface_tests {
@@ -2456,6 +2498,9 @@ mod surface_tests {
         assert!(super::surface_bar_css("charcoal").contains(".reader-page label.eyebrow { color: #ABA496; }"));
         assert!(super::smart_bg_css([250, 250, 250]).contains("color: #2B2925"));
         assert!(super::smart_bg_css([10, 10, 10]).contains("color: #DAD4C8"));
+        // Popovers hanging off the bars keep the app theme's colours, after (so over) the surface's bar rules.
+        let css = super::surface_bar_css("paper");
+        assert!(css.find(".reader-bar popover label").unwrap() > css.find(".reader-bar label").unwrap());
     }
 }
 
