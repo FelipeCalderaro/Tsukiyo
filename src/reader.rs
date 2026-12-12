@@ -1463,14 +1463,22 @@ impl R {
     }
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, test))]
 thread_local! {
     static CURRENT: RefCell<std::rc::Weak<R>> = RefCell::new(std::rc::Weak::new());
 }
 
 /// Dev-only: run a reader action on the open reader (MD_ACTIONS); "mode:<single|double|vertical>" switches mode,
 /// "surface:<paper|lamp|charcoal|blackout|auto>" the reader surface.
-#[cfg(debug_assertions)]
+/// Benchmarks: (pages held, their uncompressed MB) of the open reader, None once it is freed.
+#[cfg(test)]
+pub fn held() -> Option<(usize, f64)> {
+    let r = CURRENT.with_borrow(|w| w.upgrade())?;
+    let c = r.cache.borrow();
+    Some((c.0.len(), c.0.values().map(|t| t.width() as f64 * t.height() as f64 * 4.0).sum::<f64>() / 1048576.0))
+}
+
+#[cfg(any(debug_assertions, test))]
 pub fn debug_action(a: &str) {
     let Some(r) = CURRENT.with_borrow(|w| w.upgrade()) else { return };
     if let Some(m) = a.strip_prefix("mode:") {
@@ -1718,7 +1726,7 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     }
     // Komikku "Keep screen on" (default on).
     let inhibit = (ctx.pref(KEEP_AWAKE, "true") == "true").then(|| ctx.window.application().map(|a| a.inhibit(Some(&ctx.window), gtk::ApplicationInhibitFlags::IDLE, Some("Reading")))).flatten();
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, test))]
     CURRENT.with_borrow_mut(|w| *w = Rc::downgrade(&r));
 
     let w = Rc::downgrade(&r);
@@ -1900,16 +1908,19 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     // Drag to pan, wheel to scroll / turn pages.
     let drag = gtk::GestureDrag::new();
     let start = Rc::new(Cell::new((0.0, 0.0)));
-    let (v, st) = (view.clone(), start.clone());
+    // Weak, here and below: a gesture that holds its own widget keeps the closed reader's pages in memory.
+    let (v, st) = (view.downgrade(), start.clone());
     // With page flip on, dragging a page lifts it and its corner follows the pointer (PageView::drag_begin).
     drag.connect_drag_begin(move |_, x, y| {
+        let Some(v) = v.upgrade() else { return };
         if !v.drag_begin(x, y) {
             st.set(v.clamped_pan());
         }
     });
-    let v = view.clone();
+    let v = view.downgrade();
     let st2 = start.clone();
     drag.connect_drag_update(move |_, dx, dy| {
+        let Some(v) = v.upgrade() else { return };
         if v.drag_update(dx, dy) {
             return;
         }
@@ -1937,13 +1948,13 @@ fn build(ctx: &Ctx, o: Open, mode: Mode, auto: bool, rtl: bool, fit: Fit) {
     let vdrag = gtk::GestureDrag::new();
     vdrag.set_button(gtk::gdk::BUTTON_PRIMARY);
     let vstart = Rc::new(Cell::new(0.0));
-    let (vs, st) = (vscroll.clone(), vstart.clone());
-    vdrag.connect_drag_begin(move |_, _, _| st.set(vs.vadjustment().value()));
-    let (vs, st) = (vscroll.clone(), vstart.clone());
-    vdrag.connect_drag_update(move |_, _, dy| vs.vadjustment().set_value(st.get() - dy));
+    let (vs, st) = (vscroll.vadjustment(), vstart.clone());
+    vdrag.connect_drag_begin(move |_, _, _| st.set(vs.value()));
+    let (vs, st) = (vscroll.vadjustment(), vstart.clone());
+    vdrag.connect_drag_update(move |_, _, dy| vs.set_value(st.get() - dy));
     // The last motion can arrive coalesced with the release, so drag-end carries the final offset.
-    let vs = vscroll.clone();
-    vdrag.connect_drag_end(move |_, _, dy| vs.vadjustment().set_value(vstart.get() - dy));
+    let vs = vscroll.vadjustment();
+    vdrag.connect_drag_end(move |_, _, dy| vs.set_value(vstart.get() - dy));
     vscroll.add_controller(vdrag);
     vscroll.set_cursor_from_name(Some("grab"));
     let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE);
@@ -2339,8 +2350,9 @@ fn display_menu(ctx: &Ctx) -> (gtk::MenuButton, gtk::Button, gtk::Button, Vec<gl
     row.append(&copy);
     b.append(&row);
     let pop = gtk::Popover::builder().child(&b).build();
-    let (c, bb) = (ctx.clone(), b.clone());
+    let (c, bb) = (ctx.clone(), b.downgrade());
     reset.connect_clicked(move |_| {
+        let Some(bb) = bb.upgrade() else { return };
         // Scales are the 2nd, 4th… children; resetting them writes the prefs through their handlers.
         let mut w = bb.first_child();
         let mut i = 0;
@@ -2353,9 +2365,10 @@ fn display_menu(ctx: &Ctx) -> (gtk::MenuButton, gtk::Button, gtk::Button, Vec<gl
         }
         apply_display(&c);
     });
-    let (p1, p2) = (pop.clone(), pop.clone());
-    save.connect_clicked(move |_| p1.popdown());
-    copy.connect_clicked(move |_| p2.popdown());
+    for b in [&save, &copy] {
+        let p = pop.downgrade();
+        b.connect_clicked(move |_| if let Some(p) = p.upgrade() { p.popdown() });
+    }
     (gtk::MenuButton::builder().icon_name("display-brightness-symbolic").tooltip_text("Display and page actions").popover(&pop).build(), save, copy, toggles)
 }
 
@@ -2409,6 +2422,29 @@ mod crop_tests {
         assert_eq!((get(&d, 0), get(&d, 3), get(&d, 7)), (200, 200, 60));
         assert!(get(&d, 4) < 60);
         assert_eq!(d[3], 255); // alpha kept
+    }
+
+    /// `cargo test --release bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn bench_page_filters() {
+        use super::{Enhance, crop_box, enhance_rgba};
+        // A 1600×2400 page: noise inside a white margin.
+        let (w, h) = (1600usize, 2400usize);
+        let mut px = vec![255u8; w * h * 4];
+        let mut r = 1u32;
+        for y in 100..h - 100 {
+            for x in 100..w - 100 {
+                r = r.wrapping_mul(1664525).wrapping_add(1013904223);
+                px[(y * w + x) * 4..][..3].copy_from_slice(&r.to_le_bytes()[1..]);
+            }
+        }
+        let time = |f: &dyn Fn()| (0..7).map(|_| { let t = std::time::Instant::now(); f(); t.elapsed().as_secs_f64() * 1e3 }).fold(f64::MAX, f64::min);
+        let e = Enhance { sharpen: 0.5, darken: 0.3 };
+        println!("enhance 1600x2400: {:.2} ms", time(&|| { std::hint::black_box(enhance_rgba(&px, w, h, w * 4, e)); }));
+        println!("crop_box 1600x2400: {:.3} ms", time(&|| { std::hint::black_box(crop_box(&px, w, h, w * 4)); }));
+        let sum = enhance_rgba(&px, w, h, w * 4, e).iter().fold(0u64, |a, &b| a.wrapping_mul(31).wrapping_add(b as u64));
+        println!("enhance checksum: {sum:x}; crop {:?}", crop_box(&px, w, h, w * 4));
     }
 }
 

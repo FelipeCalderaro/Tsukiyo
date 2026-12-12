@@ -2350,8 +2350,11 @@ A one-place summary of what the app does today. Details, verification notes and 
 - Categories (create, rename, reorder, delete, hide from library, include in updates/downloads, default), hidden entries, merged entries (`md.merged`).
 - "Filter & sort" popover: read state, downloaded, source, language, status, tracked/not tracked, SFW/NSFW; sorts by title, unread, recently added, recently read, total/latest chapter, update check, fetch date, random and custom drag-and-drop order, either direction.
 - Search syntax with quotes and exclusions; Ctrl+F; selection mode with bulk actions; duplicate check when adding.
-- Library update (all, per category, cancel), Updates tab grouped by day and series, "To be updated" list, update-error list with migrate, notifications with cover.
+- Library update (all, per category, cancel), Updates tab grouped by day and series, "To be updated" list, an inline alert for failed series (retry just those, or migrate), notifications with cover.
 - History: one entry per series, grouped by day, search, remove and clear.
+- Reading activity (`heatmap.rs`): a year of chapters read by day above the grid. Each day is the higher of the library's own count and the average of the trackers' public logs (AniList, Shikimori; the user is found from a list entry, no token). Logs are cached and refreshed at most every 30 minutes. `md.library.heatmap` turns it off.
+- Long jobs report through promise toasts (`toast.rs`, `Ctx::task`): progress, then Retry on failure, Undo after removing series.
+- Covers are decoded at display size and shared through a 48 MB cache (`load_cover`); `forget_covers` clears it after an update or a source refresh, because cover URLs don't change when the cover does.
 - Statistics page; Downloaded-only mode; Incognito mode (no progress or history writes).
 
 ## 28.3 Browse, search and extensions
@@ -2391,7 +2394,7 @@ A one-place summary of what the app does today. Details, verification notes and 
 ## 28.7 Settings and sync
 
 - Sections: General (appearance), Library, Reader, Tracking, Data, Server.
-- Trackers (MyAnimeList, AniList, Kitsu, MangaUpdates and others Suwayomi offers) with OAuth via a loopback callback or username/password.
+- Trackers (MyAnimeList, AniList, Kitsu, MangaUpdates and others Suwayomi offers), picked and connected in place (`picker.rs`), with OAuth via a loopback callback or username/password.
 - SyncYomi sync with "Sync now"; KOReader sync (account, conflict strategy); OPDS.
 - Backup and restore (validated first, lists missing sources and trackers; restores Komikku/Mihon backups), automatic backups.
 - Server settings table: library update restrictions and metadata refresh, download options (CBZ, auto-download limit, re-uploads), network (KCEF, FlareSolverr, SOCKS proxy), local source folder, debug logs, clear cookies, optional server update check, reset, password protection.

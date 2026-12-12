@@ -1,4 +1,5 @@
 //! Extension manager (SPEC §7.3, §14.5, §16.1): repositories, install/update/uninstall, compatibility warnings.
+use crate::toast::Task;
 use crate::{Ctx, arr, boxed_list, column, row, s};
 use adw::prelude::*;
 use serde_json::{Value, json};
@@ -236,11 +237,16 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
         if ids.is_empty() {
             return c.toast("All extensions are up to date");
         }
-        let (n, c2, l) = (ids.len(), c.clone(), l.clone());
-        c.run(move |cl| cl.gql("mutation($i:[String!]!){updateExtensions(input:{ids:$i,patch:{update:true}}){clientMutationId}}", json!({"i": ids})), move |_| {
-            c2.toast(format!("Updated {n} extensions"));
-            l(false)
-        });
+        let (n, l) = (ids.len(), l.clone());
+        c.task(
+            Task { title: format!("Updating {n} extensions"), body: String::new(), counted: ("", "") },
+            move |cl, _| cl.gql("mutation($i:[String!]!){updateExtensions(input:{ids:$i,patch:{update:true}}){clientMutationId}}", json!({"i": ids})),
+            move |r| {
+                l(false);
+                r.map_or_else(|e| ("Extensions didn't update".into(), e), |_| (format!("Updated {n} extensions"), String::new()))
+            },
+            None,
+        );
     });
     let (c, l) = (ctx.clone(), load.clone());
     install_file.connect_clicked(move |_| {
@@ -252,16 +258,21 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
         let (c2, l) = (c.clone(), l.clone());
         gtk::FileDialog::builder().title("Install extension APK").filters(&filters).build().open(Some(&c.window), gtk::gio::Cancellable::NONE, move |r| {
             let Some(p) = r.ok().and_then(|f| f.path()) else { return };
-            let (c3, l) = (c2.clone(), l.clone());
-            c2.run(
-                move |cl| {
+            let l = l.clone();
+            c2.task(
+                Task { title: "Installing extension".into(), body: p.file_name().unwrap_or_default().to_string_lossy().into_owned(), counted: ("", "") },
+                move |cl, _| {
                     let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
                     cl.upload("mutation($f:Upload!){installExternalExtension(input:{extensionFile:$f}){extension{name}}}", "f", &name, std::fs::read(&p)?)
                 },
-                move |v| {
-                    c3.toast(format!("Installed {}", s(&v["installExternalExtension"]["extension"]["name"])));
-                    l(false)
+                move |r| match r {
+                    Ok(v) => {
+                        l(false);
+                        (format!("Installed {}", s(&v["installExternalExtension"]["extension"]["name"])), String::new())
+                    }
+                    Err(e) => ("Install failed".into(), e),
                 },
+                None,
             );
         });
     });

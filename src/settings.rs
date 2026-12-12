@@ -158,6 +158,7 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
     g.add(&switch(ctx, "Unread badge", "", "md.library.badge_unread", true));
     g.add(&switch(ctx, "Downloaded badge", "", "md.library.badge_downloads", false));
     g.add(&switch(ctx, "Language badge", "", "md.library.badge_lang", false));
+    g.add(&switch(ctx, "Reading activity", "A year of reading by day above the library. AniList and Shikimori add their public activity log when you're logged in to them", crate::heatmap::PREF, true));
     g.add(&switch(ctx, "Continue reading button", "Play button on covers that opens the next unread chapter", "md.library.continue", true));
     g.add(&combo(ctx, "Continue button position", "md.library.continue_side", &[("left", "Bottom left"), ("right", "Bottom right")], "left"));
     page.add(&g);
@@ -259,36 +260,8 @@ pub fn page(ctx: &Ctx) -> gtk::Widget {
 
     // ---- Trackers
     let trackers = adw::PreferencesGroup::builder().title("Trackers").description("Sync reading progress to MyAnimeList, AniList, Kitsu, MangaUpdates…").build();
-    let load_trackers: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
-    let lt: Rc<dyn Fn()> = {
-        let (ctx, trackers, self_ref) = (ctx.clone(), trackers.clone(), load_trackers.clone());
-        Rc::new(move || {
-            let (trackers, ctx2, self_ref) = (trackers.clone(), ctx.clone(), self_ref.clone());
-            ctx.run(|c| c.gql("{trackers{nodes{id name isLoggedIn authUrl}}}", json!({})), move |v| {
-                for r in cats_rows(&trackers) {
-                    trackers.remove(&r);
-                }
-                let reload = self_ref.borrow().clone().unwrap();
-                for t in arr(&v["trackers"]["nodes"]) {
-                    let id = t["id"].as_i64().unwrap_or(0);
-                    let logged = t["isLoggedIn"] == true;
-                    let (r, b) = button_row(&s(&t["name"]), if logged { "Logged in" } else { "Not logged in" }, if logged { "Log out" } else { "Log in" });
-                    r.set_widget_name("cat-row");
-                    let (c, auth, name, reload) = (ctx2.clone(), s(&t["authUrl"]), s(&t["name"]), reload.clone());
-                    b.connect_clicked(move |_| {
-                        let reload = reload.clone();
-                        if logged {
-                            c.run(move |cl| cl.gql("mutation($t:Int!){logoutTracker(input:{trackerId:$t}){clientMutationId}}", json!({"t": id})), move |_| reload());
-                        } else {
-                            tracker_login(&c, id, &name, &auth, reload);
-                        }
-                    });
-                    trackers.add(&r);
-                }
-            });
-        })
-    };
-    *load_trackers.borrow_mut() = Some(lt.clone());
+    let (picker, lt) = crate::picker::trackers(ctx);
+    trackers.add(&picker);
     page.add(&trackers);
 
     // ---- Backend (Suwayomi settings, applied live)
@@ -707,29 +680,40 @@ fn extra_server_rows(ctx: &Ctx, groups: &std::collections::HashMap<&'static str,
     };
     let ss = show_status.clone();
     b.connect_clicked(move |b| {
-        let (c2, rr, b, b2, ss) = (c.clone(), rr.clone(), b.clone(), b.clone(), ss.clone());
+        let (rr, b, ss) = (rr.clone(), b.clone(), ss.clone());
         b.set_sensitive(false);
-        c.run_or(
-            |cl| {
+        c.task(
+            crate::toast::Task { title: "Syncing".into(), body: "Library and progress, through SyncYomi".into(), counted: ("", "") },
+            |cl, _| {
                 let r = s(&cl.gql("mutation{startSync(input:{}){result}}", json!({}))?["startSync"]["result"]);
                 if r == "SYNC_DISABLED" {
                     return Err("Sync is disabled: enable it and set the server first".into());
                 }
                 for _ in 0..300 {
                     let st = cl.gql("{lastSyncStatus{state errorMessage}}", json!({}))?["lastSyncStatus"].clone();
-                    if matches!(s(&st["state"]).as_str(), "SUCCESS" | "ERROR") {
-                        return Ok(st);
+                    match s(&st["state"]).as_str() {
+                        "SUCCESS" => return Ok(st),
+                        "ERROR" => return Err(s(&st["errorMessage"]).into()),
+                        _ => (),
                     }
                     std::thread::sleep(std::time::Duration::from_secs(1));
                 }
                 Err("Sync still running after 5 min".into())
             },
-            move |st| {
+            move |r| {
                 b.set_sensitive(true);
-                ss(&rr, &st);
-                c2.toast("Sync finished")
+                match r {
+                    Ok(st) => {
+                        ss(&rr, &st);
+                        ("Synced".into(), String::new())
+                    }
+                    Err(e) => {
+                        rr.set_subtitle(&format!("Last sync failed: {e}"));
+                        ("Sync failed".into(), e)
+                    }
+                }
             },
-            move |_| b2.set_sensitive(true),
+            None,
         );
     });
     let rr = r.clone();
@@ -903,64 +887,6 @@ fn cats_rows(g: &adw::PreferencesGroup) -> Vec<gtk::Widget> {
         }
     }
     out
-}
-
-fn tracker_login(ctx: &Ctx, id: i64, name: &str, auth_url: &str, reload: Rc<dyn Fn()>) {
-    let body = adw::PreferencesGroup::builder().margin_start(12).margin_end(12).margin_bottom(12).build();
-    let tv = adw::ToolbarView::new();
-    tv.add_top_bar(&adw::HeaderBar::new());
-    tv.set_content(Some(&body));
-    let dialog = adw::Dialog::builder().title(format!("Log in to {name}")).content_width(500).child(&tv).build();
-    let (c, d) = (ctx.clone(), dialog.clone());
-    if !auth_url.is_empty() {
-        body.set_description(Some("Approve access in the browser; the app picks up the login automatically. If the browser doesn't come back, copy the address you end up on and paste it below."));
-        let open = gtk::Button::builder().label("Open login page").margin_top(12).build();
-        open.add_css_class("suggested-action");
-        let (auth, win, name, c2, d2, rl2) = (auth_url.to_string(), ctx.window.clone(), name.to_string(), ctx.clone(), dialog.clone(), reload.clone());
-        // Stop the loopback listener when the dialog closes.
-        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let cl = cancel.clone();
-        dialog.connect_closed(move |_| cl.store(true, std::sync::atomic::Ordering::Relaxed));
-        open.connect_clicked(move |b| {
-            let (listener, url) = match crate::oauth::prepare(&auth, id, &name) {
-                Ok(v) => v,
-                Err(e) => return c2.toast(e.to_string()),
-            };
-            gtk::UriLauncher::new(&url).launch(Some(&win), gio::Cancellable::NONE, |_| ());
-            b.set_label("Waiting for browser…");
-            b.set_sensitive(false);
-            let (cancel, d, rl, b) = (cancel.clone(), d2.clone(), rl2.clone(), b.clone());
-            c2.run_or(
-                move |cl| {
-                    let cb = crate::oauth::wait(listener, cancel)?;
-                    cl.gql("mutation($t:Int!,$u:String!){loginTrackerOAuth(input:{trackerId:$t,callbackUrl:$u}){isLoggedIn}}", json!({"t": id, "u": cb}))
-                },
-                move |_| { d.close(); rl() },
-                move |_| { b.set_label("Open login page"); b.set_sensitive(true); },
-            );
-        });
-        let cb = adw::EntryRow::builder().title("Callback URL").show_apply_button(true).build();
-        cb.connect_apply(move |e| {
-            let (url, d, reload) = (e.text().to_string(), d.clone(), reload.clone());
-            c.run(move |cl| cl.gql("mutation($t:Int!,$u:String!){loginTrackerOAuth(input:{trackerId:$t,callbackUrl:$u}){isLoggedIn}}", json!({"t": id, "u": url})), move |_| { d.close(); reload() });
-        });
-        body.add(&cb);
-        body.add(&open);
-    } else {
-        let user = adw::EntryRow::builder().title("Username / e-mail").build();
-        let pass = adw::PasswordEntryRow::builder().title("Password").build();
-        let go = gtk::Button::builder().label("Log in").margin_top(12).build();
-        go.add_css_class("suggested-action");
-        let (u, p) = (user.clone(), pass.clone());
-        go.connect_clicked(move |_| {
-            let (un, pw, d, reload) = (u.text().to_string(), p.text().to_string(), d.clone(), reload.clone());
-            c.run(move |cl| cl.gql("mutation($t:Int!,$u:String!,$p:String!){loginTrackerCredentials(input:{trackerId:$t,username:$u,password:$p}){isLoggedIn}}", json!({"t": id, "u": un, "p": pw})), move |_| { d.close(); reload() });
-        });
-        body.add(&user);
-        body.add(&pass);
-        body.add(&go);
-    }
-    dialog.present(Some(&ctx.window));
 }
 
 #[cfg(test)]

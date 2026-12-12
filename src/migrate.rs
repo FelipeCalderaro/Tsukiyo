@@ -1,5 +1,6 @@
 //! Bulk source migration (Komikku Library → Source migration): choose target sources in priority order, auto-match
 //! every series (exact title first, else the first result by priority), review/adjust/skip, then migrate or copy.
+use crate::toast::Task;
 use crate::details::{self, Transfer};
 use crate::{Ctx, arr, boxed_list, row, s, scrolled, search};
 use adw::prelude::*;
@@ -220,23 +221,31 @@ fn review(ctx: &Ctx, mangas: Vec<Value>, targets: Vec<Value>, done: Rc<dyn Fn()>
                 return ctx.toast("Nothing to migrate");
             }
             let n = jobs.len();
-            ctx.toast(format!("Migrating {n} series…"));
-            let (c2, d2, done) = (ctx.clone(), dialog.clone(), done.clone());
-            ctx.run(
-                move |c| {
-                    let mut failed = 0;
-                    for (old, new) in jobs {
-                        if details::migrate_entry(&c, old, new, t, keep_old).is_err() {
-                            failed += 1;
-                        }
-                    }
-                    Ok(failed)
+            let (done, verb) = (done.clone(), if keep_old { "Copied" } else { "Migrated" });
+            // Out of the way: the toast follows it from here. Retry goes on with the ones that failed.
+            dialog.close();
+            let jobs = std::sync::Mutex::new(jobs);
+            ctx.task(
+                Task { title: format!("{} {n} series", if keep_old { "Copying" } else { "Migrating" }), body: String::new(), counted: ("Moving", "series") },
+                move |c, report| {
+                    let mut jobs = jobs.lock().unwrap_or_else(|e| e.into_inner());
+                    let (total, mut i) = (jobs.len(), 0);
+                    let mut last = String::new();
+                    jobs.retain(|(old, new)| {
+                        report(i, total);
+                        i += 1;
+                        details::migrate_entry(c, *old, *new, t, keep_old).map_err(|e| last = e.to_string()).is_err()
+                    });
+                    if jobs.is_empty() { Ok(()) } else { Err(format!("{} of {n} failed: {last}", jobs.len()).into()) }
                 },
-                move |failed: usize| {
-                    d2.close();
-                    c2.toast(if failed == 0 { format!("{} {n} series", if keep_old { "Copied" } else { "Migrated" }) } else { format!("{failed} of {n} failed") });
+                move |r| {
                     done();
+                    match r {
+                        Ok(()) => (format!("{verb} {n} series"), String::new()),
+                        Err(e) => ("Some series didn't move".into(), e),
+                    }
                 },
+                None,
             );
         }
     };

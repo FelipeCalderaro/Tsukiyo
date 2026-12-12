@@ -1,4 +1,7 @@
+mod alert;
 mod backend;
+#[cfg(test)]
+mod bench;
 mod browse;
 mod config;
 mod chapters;
@@ -6,16 +9,19 @@ mod details;
 mod downloads;
 mod ebook;
 mod extensions;
+mod heatmap;
 mod history;
 mod library;
 mod migrate;
 mod oauth;
 mod pages;
+mod picker;
 mod reader;
 mod search;
 mod settings;
 mod stats;
 mod theme;
+mod toast;
 mod updates;
 
 use adw::prelude::*;
@@ -39,6 +45,8 @@ pub struct Ctx {
     pub window: adw::ApplicationWindow,
     pub nav: adw::NavigationView,
     toasts: adw::ToastOverlay,
+    /// Promise toasts (`Ctx::task`).
+    tasks: gtk::Box,
     /// App preferences, persisted in Suwayomi global meta (ADR-008).
     prefs: Rc<RefCell<HashMap<String, String>>>,
     pub keys: Rc<config::Keymap>,
@@ -101,15 +109,127 @@ pub fn texture(bytes: Vec<u8>) -> Result<gdk::Texture> {
     Ok(gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes))?)
 }
 
-/// Fetch `url` from the backend and show it in `pic` (covers, thumbnails). Failures leave the placeholder.
-pub fn load_cover(ctx: &Ctx, url: &str, pic: &gtk::Picture) {
+/// Decoded covers kept for reuse, least recently used first. Screens rebuild their tiles on every search keystroke and
+/// visit; this is what makes that free.
+/// ponytail: linear scan of a few hundred entries; a map if covers ever number in the thousands.
+struct Covers(std::collections::VecDeque<(CoverKey, gdk::Texture)>, usize);
+/// (url, the box it fills in device pixels, whether it is cropped to it)
+type CoverKey = (String, (i32, i32), bool);
+const COVERS_MAX: usize = 48 << 20;
+
+thread_local! {
+    static COVERS: RefCell<Covers> = const { RefCell::new(Covers(std::collections::VecDeque::new(), 0)) };
+}
+
+/// Cover URLs don't change when the cover does: call after anything that may have fetched new ones.
+pub fn forget_covers() {
+    COVERS.with_borrow_mut(|c| *c = Covers(Default::default(), 0));
+}
+
+/// Bytes of a texture: RGB from `shrink`, otherwise counted as 4 a pixel.
+fn texture_bytes(t: &gdk::Texture) -> usize {
+    t.width() as usize * t.height() as usize * if t.format() == gdk::MemoryFormat::R8g8b8 { 3 } else { 4 }
+}
+
+impl Covers {
+    fn get(&mut self, key: &CoverKey) -> Option<gdk::Texture> {
+        let e = self.0.remove(self.0.iter().position(|e| e.0 == *key)?)?;
+        let t = e.1.clone();
+        self.0.push_back(e);
+        Some(t)
+    }
+
+    fn put(&mut self, key: CoverKey, t: gdk::Texture) {
+        if self.get(&key).is_some() {
+            return; // two tiles asked for the same cover at once
+        }
+        self.1 += texture_bytes(&t);
+        self.0.push_back((key, t));
+        while self.1 > COVERS_MAX {
+            let Some((_, old)) = self.0.pop_front() else { break };
+            self.1 -= texture_bytes(&old);
+        }
+    }
+}
+
+/// `t` scaled down to what a `w`×`h` box shows (`crop`: the image covers the box; otherwise it fits inside), so a
+/// 2400×4000 cover doesn't hold 37 MB for a 150 px tile. Never scales up.
+fn shrink(t: gdk::Texture, (w, h): (i32, i32), crop: bool) -> gdk::Texture {
+    let (iw, ih) = (t.width() as f64, t.height() as f64);
+    let (a, b) = (w as f64 / iw, h as f64 / ih);
+    let k = if crop { a.max(b) } else { a.min(b) };
+    if k >= 1.0 {
+        return t;
+    }
+    let (ow, oh) = (((iw * k).round() as usize).max(1), ((ih * k).round() as usize).max(1));
+    let mut d = gdk::TextureDownloader::new(&t);
+    d.set_format(gdk::MemoryFormat::R8g8b8a8Premultiplied);
+    let (px, stride) = d.download_bytes();
+    let out = area_average(&px, stride, (iw as usize, ih as usize), (ow, oh));
+    let (format, out, n) = if out.chunks_exact(4).all(|p| p[3] == 255) {
+        (gdk::MemoryFormat::R8g8b8, out.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect(), 3)
+    } else {
+        (gdk::MemoryFormat::R8g8b8a8Premultiplied, out, 4)
+    };
+    gdk::MemoryTexture::new(ow as i32, oh as i32, format, &glib::Bytes::from_owned(out), ow * n).upcast()
+}
+
+/// Downscale RGBA by averaging the source area under each output pixel, edges weighted by how much they overlap.
+fn area_average(px: &[u8], stride: usize, (iw, ih): (usize, usize), (ow, oh): (usize, usize)) -> Vec<u8> {
+    let spans = |i: usize, o: usize| -> Vec<(usize, Vec<f32>)> {
+        let k = i as f64 / o as f64;
+        (0..o)
+            .map(|x| {
+                let (a, b) = (x as f64 * k, ((x + 1) as f64 * k).min(i as f64));
+                let first = a as usize;
+                (first, (first..(b.ceil() as usize).clamp(first + 1, i)).map(|s| ((b.min(s as f64 + 1.0) - a.max(s as f64)) / k) as f32).collect())
+            })
+            .collect()
+    };
+    let cols = spans(iw, ow);
+    let mut out = Vec::with_capacity(ow * oh * 4);
+    let mut acc = vec![0f32; ow * 4];
+    for (y0, wy) in spans(ih, oh) {
+        acc.fill(0.0);
+        for (dy, wy) in wy.iter().enumerate() {
+            let line = &px[(y0 + dy) * stride..][..iw * 4];
+            for ((x0, wx), o) in cols.iter().zip(acc.chunks_exact_mut(4)) {
+                for (p, wx) in line[x0 * 4..].chunks_exact(4).zip(wx) {
+                    for c in 0..4 {
+                        o[c] += p[c] as f32 * wx * wy;
+                    }
+                }
+            }
+        }
+        out.extend(acc.iter().map(|v| v.round() as u8));
+    }
+    out
+}
+
+/// Fetch `url` from the backend and show it in `pic` (covers, thumbnails), decoded no larger than `size` (logical px)
+/// needs; None keeps the original. Failures leave the placeholder.
+pub fn load_cover(ctx: &Ctx, url: &str, pic: &gtk::Picture, size: Option<(i32, i32)>) {
     if url.is_empty() {
         return;
     }
-    let (url, pic, c) = (url.to_string(), pic.clone(), ctx.client.clone());
+    let scale = ctx.window.scale_factor();
+    let crop = pic.content_fit() == gtk::ContentFit::Cover;
+    let key = size.map(|(w, h)| (url.to_string(), (w * scale, h * scale), crop));
+    if let Some(t) = key.as_ref().and_then(|k| COVERS.with_borrow_mut(|c| c.get(k))) {
+        return pic.set_paintable(Some(&t));
+    }
+    // Weak: a tile rebuilt before its art arrived is gone, not waiting.
+    let (url, pic, c) = (url.to_string(), pic.downgrade(), ctx.client.clone());
     glib::spawn_future_local(async move {
-        if let Ok(Ok(t)) = gio::spawn_blocking(move || c.bytes(&url).and_then(texture)).await {
-            pic.set_paintable(Some(&t));
+        let bounds = key.as_ref().map(|k| k.1);
+        let t = gio::spawn_blocking(move || c.bytes(&url).and_then(texture).map(|t| match bounds { Some(b) => shrink(t, b, crop), None => t })).await;
+        if let Ok(Ok(t)) = t {
+            if let Some(p) = pic.upgrade() {
+                p.set_paintable(Some(&t));
+            }
+            if let Some(k) = key {
+                COVERS.with_borrow_mut(|c| c.put(k, t));
+            }
         }
     });
 }
@@ -195,7 +315,7 @@ pub fn arr(v: &Value) -> Vec<Value> {
 pub fn thumb(ctx: &Ctx, url: &str, w: i32, h: i32, fit: gtk::ContentFit) -> gtk::Widget {
     let base = gtk::Box::builder().width_request(w).height_request(h).valign(gtk::Align::Center).build();
     let pic = gtk::Picture::builder().content_fit(fit).can_shrink(true).build();
-    load_cover(ctx, url, &pic);
+    load_cover(ctx, url, &pic, Some((w, h)));
     let o = gtk::Overlay::builder().child(&base).overflow(gtk::Overflow::Hidden).valign(gtk::Align::Center).build();
     o.add_overlay(&pic);
     o.set_clip_overlay(&pic, true);
@@ -215,7 +335,7 @@ pub fn cover_card(ctx: &Ctx, title: &str, thumb: &str, badge: Option<String>, me
     mono.set_accessible_role(gtk::AccessibleRole::Presentation);
     base.append(&mono);
     let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).alternative_text(title).build();
-    load_cover(ctx, thumb, &pic);
+    load_cover(ctx, thumb, &pic, Some((150, 225)));
     let overlay = gtk::Overlay::builder().child(&base).overflow(gtk::Overflow::Hidden).halign(gtk::Align::Center).build();
     overlay.add_css_class("cover");
     overlay.add_overlay(&pic);
@@ -339,7 +459,27 @@ fn migrate_old_dirs() {
     }
 }
 
+/// Give big freed buffers straight back to the system. Decoding an image allocates up to tens of MB on a worker
+/// thread, and glibc's default (a threshold that grows to 32 MB) keeps those in each thread's arena: about 200 MB
+/// after one library load. Two arenas instead of eight per core, so parsed replies don't leave fragments in each.
+fn tune_malloc() {
+    #[cfg(target_env = "gnu")]
+    {
+        unsafe extern "C" {
+            fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        const M_MMAP_THRESHOLD: std::ffi::c_int = -3;
+        const M_ARENA_MAX: std::ffi::c_int = -8;
+        // SAFETY: mallopt only sets an allocator parameter; setting the threshold also stops it from growing.
+        unsafe {
+            mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+            mallopt(M_ARENA_MAX, 2);
+        }
+    }
+}
+
 fn main() -> glib::ExitCode {
+    tune_malloc();
     migrate_old_dirs();
     theme::register_fonts();
     let app = adw::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::HANDLES_OPEN).build();
@@ -383,7 +523,12 @@ fn build(app: &adw::Application, backend: &Rc<RefCell<Option<Backend>>>, ctx_cel
     let nav = adw::NavigationView::new();
     let toasts = adw::ToastOverlay::new();
     toasts.set_child(Some(&nav));
-    let window = adw::ApplicationWindow::builder().application(app).title("Tsukiyo").default_width(1200).default_height(850).content(&toasts).build();
+    let tasks = toast::stack();
+    let content = gtk::Overlay::builder().child(&toasts).build();
+    content.add_overlay(&tasks);
+    narrow().add_setter(&tasks, "margin-bottom", Some(&72.to_value())); // above the bottom tabs
+    narrow().add_setter(&tasks, "margin-end", Some(&12.to_value()));
+    let window = adw::ApplicationWindow::builder().application(app).title("Tsukiyo").default_width(1200).default_height(850).content(&content).build();
     // Dev-only: MD_SIZE=WxH for layout checks at specific window shapes.
     #[cfg(debug_assertions)]
     if let Some((w, h)) = std::env::var("MD_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))) {
@@ -391,7 +536,7 @@ fn build(app: &adw::Application, backend: &Rc<RefCell<Option<Backend>>>, ctx_cel
     }
     let client = Client::new(&config.port);
     client.set_auth(config.auth.as_ref().map(|(u, p)| (u.as_str(), p.as_str())));
-    let ctx = Ctx { client, window: window.clone(), nav: nav.clone(), toasts, prefs: Rc::default(), keys: Rc::new(config::Keymap::load()) };
+    let ctx = Ctx { client, window: window.clone(), nav: nav.clone(), toasts, tasks, prefs: Rc::default(), keys: Rc::new(config::Keymap::load()) };
     *ctx_cell.borrow_mut() = Some(ctx.clone());
 
     let starting = adw::StatusPage::builder().title("Starting backend…").description("Loading extensions. The first launch also downloads a WebView runtime (~250 MB).").child(&gtk::Spinner::builder().spinning(true).width_request(48).height_request(48).build()).build();
@@ -657,6 +802,7 @@ fn watch_library_updates(ctx: &Ctx) {
                 (true, None) => library_update_started(),
                 (false, Some(_)) => {
                     LIB_UPDATE_SINCE.with(|s| s.set(None));
+                    forget_covers();
                     if synced > 0 {
                         c2.toast(format!("Read progress synced from trackers for {synced} series"));
                     }
@@ -680,6 +826,7 @@ fn watch_library_updates(ctx: &Ctx) {
 
 /// Dev-only automation for headless checks: MD_TAB=browse, MD_MANGA=<id>, MD_READ=<manga>:<chapter>, MD_FILE=<path>,
 /// MD_ACTIONS=next,next,cycle,bars… (reader actions, 1/s), MD_SHOTS=<dir> (window PNG every 3 s), MD_CHAPTER_DIALOG=1 (with MD_MANGA), MD_GLOBAL=<query> (global search).
+/// MD_CLICK=<label>,… (press buttons, one per 3 s).
 /// MD_NO_ANIM=1 (animations off, as with the desktop's reduced-motion setting). MD_SCROLL=<px> (scroll the visible page).
 #[cfg(debug_assertions)]
 fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack, run_global: &dyn Fn(&str)) {
@@ -687,12 +834,16 @@ fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack, run_global: &dyn Fn(&str)) {
     if let Some(q) = var("MD_GLOBAL") {
         run_global(&q);
     }
-    // MD_DIALOG=stats | upcoming | migrate[:<manga>] | edit:<manga> | cover:<manga> | recs:<manga>
+    // MD_DIALOG=stats | upcoming | toasts | alert | migrate[:<manga>] | edit:<manga> | cover:<manga> | recs:<manga>
     if let Some(d) = var("MD_DIALOG") {
         let (kind, id) = d.split_once(':').unwrap_or((&d, "0"));
         let (c, kind, id) = (ctx.clone(), kind.to_string(), id.parse::<i64>().unwrap_or(0));
         if kind == "stats" {
             stats::open(ctx);
+        } else if kind == "toasts" {
+            toast::debug_demo(ctx);
+        } else if kind == "alert" {
+            // updates::page shows it
         } else if kind == "migrate" && id == 0 {
             migrate::by_source(ctx, Rc::new(|| ()));
         } else if kind == "upcoming" {
@@ -764,6 +915,31 @@ fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack, run_global: &dyn Fn(&str)) {
             None => glib::ControlFlow::Break,
         });
     }
+    // MD_CLICK=<text>,<text>…: every 3 s, click the first visible button showing (or explained by) that text.
+    if let Some(clicks) = var("MD_CLICK") {
+        fn has(w: &gtk::Widget, t: &str) -> bool {
+            w.downcast_ref::<gtk::Label>().is_some_and(|l| l.label() == t) || std::iter::successors(w.first_child(), |c| c.next_sibling()).any(|c| has(&c, t))
+        }
+        fn click(w: &gtk::Widget, t: &str) -> bool {
+            if !w.is_mapped() {
+                return false;
+            }
+            match w.downcast_ref::<gtk::Button>() {
+                Some(b) if b.tooltip_text().as_deref() == Some(t) || has(w, t) => {
+                    b.grab_focus();
+                    b.emit_clicked();
+                    true
+                }
+                _ => std::iter::successors(w.first_child(), |c| c.next_sibling()).any(|c| click(&c, t)),
+            }
+        }
+        let (w, mut it) = (ctx.window.clone(), clicks.split(',').map(String::from).collect::<Vec<_>>().into_iter());
+        glib::timeout_add_seconds_local(3, move || {
+            let Some(t) = it.next() else { return glib::ControlFlow::Break };
+            eprintln!("debug: click {t}: {}", click(w.upcast_ref(), &t));
+            glib::ControlFlow::Continue
+        });
+    }
     // MD_MEASURE=1: print the deepest widgets whose minimum width exceeds the window (responsiveness checks).
     if var("MD_MEASURE").is_some() {
         let w = ctx.window.clone();
@@ -802,7 +978,7 @@ fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack, run_global: &dyn Fn(&str)) {
     }
     if let Some(dir) = var("MD_SHOTS") {
         let (w, n) = (ctx.window.clone(), std::cell::Cell::new(0));
-        glib::timeout_add_seconds_local(3, move || {
+        let shoot = Rc::new(move || {
             let paintable = gtk::WidgetPaintable::new(Some(&w));
             let snap = gtk::Snapshot::new();
             paintable.snapshot(&snap, w.width() as f64, w.height() as f64);
@@ -814,7 +990,59 @@ fn debug_hooks(ctx: &Ctx, stack: &adw::ViewStack, run_global: &dyn Fn(&str)) {
                 eprintln!("shot: nothing to render");
             }
             n.set(n.get() + 1);
+        });
+        // Right after a frame: mid-animation the window is dirty between frames, and its paintable is empty.
+        let w = ctx.window.clone();
+        glib::timeout_add_seconds_local(3, move || {
+            let Some(clock) = w.frame_clock() else { return glib::ControlFlow::Continue };
+            let (shoot, id) = (shoot.clone(), Rc::new(std::cell::Cell::new(None)));
+            let id2 = id.clone();
+            id.set(Some(clock.connect_after_paint(move |c| {
+                if let Some(i) = id2.take() {
+                    c.disconnect(i);
+                    shoot();
+                }
+            })));
+            w.queue_draw();
             glib::ControlFlow::Continue
         });
+    }
+}
+
+#[cfg(test)]
+mod cover_tests {
+    use super::*;
+
+    #[test]
+    fn area_average_keeps_colour_and_weighs_edges() {
+        // 3 px black, white, black → 2 px: each covers one end and half of the middle.
+        let px: Vec<u8> = [0u8, 255, 0].iter().flat_map(|v| [*v, *v, *v, 255]).collect();
+        let out = area_average(&px, 12, (3, 1), (2, 1));
+        assert_eq!(out, [85, 85, 85, 255, 85, 85, 85, 255]);
+        let flat = [10u8, 200, 30, 255].repeat(7 * 5);
+        assert_eq!(area_average(&flat, 28, (7, 5), (3, 2)), [10u8, 200, 30, 255].repeat(6));
+    }
+
+    #[test]
+    fn shrinks_to_the_box_and_never_up() {
+        let tex = |w: i32, h: i32| gdk::MemoryTexture::new(w, h, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(vec![255u8; (w * h * 4) as usize]), w as usize * 4).upcast::<gdk::Texture>();
+        let size = |t: gdk::Texture| (t.width(), t.height());
+        assert_eq!(size(shrink(tex(600, 1000), (150, 225), true)), (150, 250), "covers the box");
+        assert_eq!(size(shrink(tex(600, 1000), (150, 225), false)), (135, 225), "fits inside it");
+        assert_eq!(size(shrink(tex(100, 150), (150, 225), true)), (100, 150));
+    }
+
+    #[test]
+    fn cover_cache_is_bounded_and_drops_the_oldest() {
+        let tex = gdk::MemoryTexture::new(1024, 1024, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(vec![0u8; 4 << 20]), 4096).upcast::<gdk::Texture>();
+        let key = |i: i32| (i.to_string(), (1, 1), true);
+        let mut c = Covers(Default::default(), 0);
+        for i in 0..12 {
+            c.put(key(i), tex.clone());
+        }
+        assert!(c.get(&key(0)).is_some()); // now the most recent
+        c.put(key(12), tex.clone());
+        assert_eq!((c.1, c.0.len()), (COVERS_MAX, 12));
+        assert!(c.get(&key(0)).is_some() && c.get(&key(1)).is_none());
     }
 }
