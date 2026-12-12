@@ -1,5 +1,6 @@
 //! Library (SPEC §8.1, §8.2, §14.2) and opening local files.
 use crate::reader::{self, Open};
+use crate::toast::{Task, Undo};
 use crate::{Ctx, arr, details, ebook, flowbox, row, s, scrolled};
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -187,10 +188,16 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     cont.append(&cont_head);
     cont.append(&cont_list);
     let grid_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    // A year of reading, above everything while the whole library is shown.
+    let (hero, refresh_hero) = crate::heatmap::hero(ctx);
+    let hero_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_top(24).build();
+    hero_box.append(&hero);
+    hero.bind_property("visible", &hero_box, "margin-top").transform_to(|_, v: bool| Some(if v { 24 } else { 0 })).sync_create().build();
+    grid_page.append(&hero_box);
     grid_page.append(&cont);
     grid_page.append(&grid);
     views.add_named(&scrolled(&grid_page), Some("grid"));
-    crate::page_margins(&bp, &[bar.upcast_ref(), cont.upcast_ref()]);
+    crate::page_margins(&bp, &[bar.upcast_ref(), hero_box.upcast_ref(), cont.upcast_ref()]);
     views.add_named(&crate::column(&list), Some("list"));
     let empty = adw::StatusPage::builder().icon_name("view-grid-symbolic").title("Your library is empty").description("Add manga from Browse, or open a local file.").build();
     views.add_named(&empty, Some("empty"));
@@ -258,8 +265,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     a.connect_activate(move |_, _| {
         let id = (cat.selected() as usize).checked_sub(1).and_then(|i| st.borrow().as_ref()?.cats.get(i)?["id"].as_i64());
         let Some(id) = id else { return c.toast("Pick a category first") };
-        let c2 = c.clone();
-        c.run(move |cl| cl.gql("mutation($c:[Int!]!){updateCategoryManga(input:{categories:$c}){clientMutationId}}", json!({"c": [id]})), move |_| c2.toast("Category update started — progress in Updates"));
+        crate::updates::check_library(&c, "Checking category", "mutation($c:[Int!]!){updateCategoryManga(input:{categories:$c}){clientMutationId}}", json!({"c": [id]}), || ());
     });
     group.add_action(&a);
     let a = gio::SimpleAction::new("update-stop", None);
@@ -274,7 +280,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     let render: Rc<dyn Fn()> = {
         let (ctx, state, grid, list, views, reload, empty, picked, shown, select, sel_label) = (ctx.clone(), state.clone(), grid.clone(), list.clone(), views.clone(), reload.clone(), empty.clone(), picked.clone(), shown.clone(), select.clone(), sel_label.clone());
         let (search, category, sort, source, lang, filter, list_view, desc) = (search.clone(), category.clone(), sort.clone(), source.clone(), lang.clone(), filter.clone(), list_view.clone(), desc.clone());
-        let (cont, cont_list) = (cont.clone(), cont_list.clone());
+        let (cont, cont_list, hero_box) = (cont.clone(), cont_list.clone(), hero_box.clone());
         let seed = Rc::new(std::collections::hash_map::RandomState::new());
         Rc::new(move || {
             let st = state.borrow();
@@ -355,6 +361,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
                 cont_list.append(&continue_card(&ctx, m, i == 0));
             }
             cont.set_visible(!as_list && q.is_empty() && !recent.is_empty() && ctx.pref("md.library.continue", "true") == "true");
+            hero_box.set_visible(q.is_empty());
             // Distinguish "nothing in the library" from "nothing matches the search/filters".
             if st.data["mangas"]["nodes"].as_array().is_some_and(|a| !a.is_empty()) {
                 empty.set_icon_name(Some("system-search-symbolic"));
@@ -451,8 +458,10 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
                 }
                 // Click: open, or toggle selection in selection mode.
                 let click = gtk::GestureClick::new();
-                let (c, sel, pk, wd, sl) = (ctx.clone(), select.clone(), picked.clone(), widget.clone(), sel_label.clone());
-                click.connect_released(move |_, _, _, _| {
+                let (c, sel, pk, sl) = (ctx.clone(), select.clone(), picked.clone(), sel_label.clone());
+                click.connect_released(move |g, _, _, _| {
+                    // The tile comes from the gesture: holding it here would keep every tile and its cover alive forever.
+                    let Some(wd) = g.widget() else { return };
                     if sel.is_active() {
                         let mut p = pk.borrow_mut();
                         if !p.remove(&id) {
@@ -485,13 +494,8 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
                     let a = gio::SimpleAction::new("remove", None);
                     let (c2, rl2, title) = (c.clone(), rl.clone(), crate::title_of(&mm));
                     a.connect_activate(move |_, _| {
-                        let rl = rl2.borrow().clone();
-                        let c3 = c2.clone();
-                        let title = title.clone();
-                        c2.run(move |cl| cl.gql("mutation($i:Int!){updateManga(input:{id:$i,patch:{inLibrary:false}}){clientMutationId}}", json!({"i": id})), move |_| {
-                            c3.toast(format!("Removed “{title}”"));
-                            if let Some(r) = rl { r() }
-                        })
+                        let rl = rl2.clone();
+                        remove(&c2, vec![id], &format!("“{title}”"), Rc::new(move || if let Some(r) = rl.borrow().clone() { r() }));
                     });
                     g.add_action(&a);
                     (menu, g, "item")
@@ -503,6 +507,7 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     let refresh: Rc<dyn Fn()> = {
         let (ctx, state, render, category, source, lang, chips) = (ctx.clone(), state.clone(), render.clone(), category.clone(), source.clone(), lang.clone(), chips.clone());
         Rc::new(move || {
+            refresh_hero();
             let (state, render, category, source, lang, ctx2, chips) = (state.clone(), render.clone(), category.clone(), source.clone(), lang.clone(), ctx.clone(), chips.clone());
             ctx.run(|c| c.gql(Q, json!({})), move |data| {
                 let hidden: Vec<i64> = serde_json::from_str(&ctx2.pref(HIDDEN_CATS, "[]")).unwrap_or_default();
@@ -595,14 +600,15 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     // Bulk chapter actions: resolve chapter ids for the selected series, then one mutation.
     let bulk = {
         let (ctx, picked, select, reload_now) = (ctx.clone(), picked.clone(), select.clone(), reload_now.clone());
-        Rc::new(move |filter: &'static str, mutation: &'static str, done_msg: &'static str| {
+        Rc::new(move |filter: &'static str, mutation: &'static str, doing: &'static str, done_msg: &'static str| {
             let ids: Vec<i64> = picked.borrow().iter().copied().collect();
             if ids.is_empty() {
                 return ctx.toast("Select some series first");
             }
-            let (c2, sel, rn) = (ctx.clone(), select.clone(), reload_now.clone());
-            ctx.run(
-                move |c| {
+            let (sel, rn) = (select.clone(), reload_now.clone());
+            ctx.task(
+                Task { title: format!("{doing} {} series", ids.len()), body: String::new(), counted: ("Syncing trackers for", "series") },
+                move |c, report| {
                     let q = format!("query($m:[Int!]!){{chapters(filter:{{mangaId:{{in:$m}}{filter}}}){{nodes{{id}}}}}}");
                     let ch: Vec<i64> = arr(&c.gql(&q, json!({"m": ids}))?["chapters"]["nodes"]).iter().filter_map(|x| x["id"].as_i64()).collect();
                     if !ch.is_empty() {
@@ -611,25 +617,30 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
                             let _ = c.gql("mutation{startDownloader(input:{}){clientMutationId}}", json!({}));
                         }
                     }
-                    for m in &ids {
+                    for (i, m) in ids.iter().enumerate() {
+                        report(i, ids.len());
                         let _ = c.track_progress(*m);
                     }
                     Ok(ch.len())
                 },
-                move |n: usize| {
-                    c2.toast(format!("{done_msg}: {n} chapters"));
-                    sel.set_active(false);
-                    rn();
+                move |r| match r {
+                    Ok(n) => {
+                        sel.set_active(false);
+                        rn();
+                        (done_msg.into(), format!("{n} chapters"))
+                    }
+                    Err(e) => (format!("{doing} failed"), e),
                 },
+                None,
             );
         })
     };
     let b = bulk.clone();
-    b_read.connect_clicked(move |_| b(",isRead:{equalTo:false}", "mutation($ids:[Int!]!){updateChapters(input:{ids:$ids,patch:{isRead:true}}){clientMutationId}}", "Marked read"));
+    b_read.connect_clicked(move |_| b(",isRead:{equalTo:false}", "mutation($ids:[Int!]!){updateChapters(input:{ids:$ids,patch:{isRead:true}}){clientMutationId}}", "Marking read", "Marked read"));
     let b = bulk.clone();
-    b_unread.connect_clicked(move |_| b(",isRead:{equalTo:true}", "mutation($ids:[Int!]!){updateChapters(input:{ids:$ids,patch:{isRead:false,lastPageRead:0}}){clientMutationId}}", "Marked unread"));
+    b_unread.connect_clicked(move |_| b(",isRead:{equalTo:true}", "mutation($ids:[Int!]!){updateChapters(input:{ids:$ids,patch:{isRead:false,lastPageRead:0}}){clientMutationId}}", "Marking unread", "Marked unread"));
     let b = bulk.clone();
-    b_dl.connect_clicked(move |_| b(",isRead:{equalTo:false},isDownloaded:{equalTo:false}", "mutation($ids:[Int!]!){enqueueChapterDownloads(input:{ids:$ids}){clientMutationId}}", "Queued"));
+    b_dl.connect_clicked(move |_| b(",isRead:{equalTo:false},isDownloaded:{equalTo:false}", "mutation($ids:[Int!]!){enqueueChapterDownloads(input:{ids:$ids}){clientMutationId}}", "Queueing", "Queued"));
     let (c, pk, sh, sel, rn) = (ctx.clone(), picked.clone(), shown.clone(), select.clone(), reload_now.clone());
     b_mig.connect_clicked(move |_| {
         let chosen: Vec<Value> = sh.borrow().iter().filter(|m| m["id"].as_i64().is_some_and(|i| pk.borrow().contains(&i))).cloned().collect();
@@ -648,13 +659,8 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
         ask.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
         let (c2, sel, rn) = (c.clone(), sel.clone(), rn.clone());
         ask.connect_response(Some("remove"), move |_, _| {
-            let ids = ids.clone();
-            let (c3, sel, rn) = (c2.clone(), sel.clone(), rn.clone());
-            c2.run(move |cl| cl.gql("mutation($ids:[Int!]!){updateMangas(input:{ids:$ids,patch:{inLibrary:false}}){clientMutationId}}", json!({"ids": ids})), move |_| {
-                c3.toast(format!("Removed {n} series"));
-                sel.set_active(false);
-                rn();
-            });
+            sel.set_active(false);
+            remove(&c2, ids.clone(), &format!("{n} series"), Rc::new(rn.clone()));
         });
         ask.present(Some(&c.window));
     });
@@ -669,15 +675,32 @@ pub fn page(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     let (c, rf) = (ctx.clone(), refresh.clone());
     update.connect_clicked(move |_| {
         let rf = rf.clone();
-        let c2 = c.clone();
-        c.run(|cl| cl.gql("mutation{updateLibrary(input:{}){clientMutationId}}", json!({})), move |_| {
-            crate::library_update_started();
-            c2.toast("Library update started — progress in Updates");
-            rf()
-        });
+        crate::updates::check_library(&c, "Checking library", "mutation{updateLibrary(input:{}){clientMutationId}}", json!({}), move || rf());
     });
     *reload.borrow_mut() = Some(refresh.clone());
     (root.upcast(), refresh)
+}
+
+/// Take series out of the library, with Undo. `what` names them in the toast.
+fn remove(ctx: &Ctx, ids: Vec<i64>, what: &str, reload: Rc<dyn Fn()>) {
+    const SET: &str = "mutation($ids:[Int!]!,$on:Boolean!){updateMangas(input:{ids:$ids,patch:{inLibrary:$on}}){clientMutationId}}";
+    let (back, what2, rl) = (ids.clone(), what.to_string(), reload.clone());
+    ctx.task(
+        Task { title: format!("Removing {what}"), body: String::new(), counted: ("", "") },
+        move |c, _| c.gql(SET, json!({"ids": ids, "on": false})),
+        move |r| match r {
+            Ok(_) => {
+                rl();
+                (format!("Removed {what2}"), "Read progress is kept".into())
+            }
+            Err(e) => (format!("Couldn't remove {what2}"), e),
+        },
+        Some(Undo {
+            run: std::sync::Arc::new(move |c| c.gql(SET, json!({"ids": back, "on": true})).map(|_| ())),
+            done: reload,
+            title: "Back in the library".into(),
+        }),
+    );
 }
 
 /// Set categories for several series: checked = add, unchecked = remove (a mixed check starts unchecked-inconsistent).

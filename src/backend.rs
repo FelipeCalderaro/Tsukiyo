@@ -17,6 +17,20 @@ pub struct Client {
     auth: std::sync::Arc<std::sync::RwLock<Option<String>>>,
 }
 
+/// What went wrong, without graphql-java's preamble and the stack trace Suwayomi appends.
+fn error_text(m: &str) -> &str {
+    let line = m.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("GraphQL error");
+    line.strip_prefix("Exception while fetching data (").and_then(|r| r.split_once(") : ")).map_or(line, |x| x.1)
+}
+
+#[cfg(test)]
+#[test]
+fn error_text_drops_the_trace() {
+    assert_eq!(error_text("Exception while fetching data (/fetchChapters) : Collection is empty.\n\njava.util.X: Collection is empty.\n\tat a.b(C.kt:1)"), "Collection is empty.");
+    assert_eq!(error_text("Sync is disabled"), "Sync is disabled");
+    assert_eq!(error_text(""), "GraphQL error");
+}
+
 fn arr(v: Value) -> Vec<Value> {
     match v {
         Value::Array(a) => a,
@@ -53,7 +67,7 @@ impl Client {
             .body_mut()
             .read_json()?;
         if let Some(e) = v["errors"].get(0) {
-            return Err(e["message"].as_str().unwrap_or("GraphQL error").into());
+            return Err(error_text(e["message"].as_str().unwrap_or("GraphQL error")).into());
         }
         if cfg!(debug_assertions) && std::env::var_os("MD_DEMO").is_some() {
             demo(&mut v["data"]);

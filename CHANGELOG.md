@@ -17,7 +17,16 @@ First public release, 0.1.0.
 - Runs standard Mihon/Tachiyomi extensions through a bundled Suwayomi Server: no Java or Docker needed.
 - Tracking (AniList and others), SyncYomi and KOReader sync, backups, and an OPDS feed.
 
+- Reading activity: the library opens with a year of reading as a day-by-day heatmap, with your streak and best day. AniList and Shikimori add their activity log when you're logged in (averaged when both are). Turn it off in Settings → Library.
+- Series that fail in a library update show in an alert on Updates, with Retry for just those.
+- Trackers are picked and connected in place in Settings → Tracking.
+
+### Performance
+- Covers are decoded at the size they're shown, shared between screens, and freed with their tiles. Browsing a 168-series library used to grow to 5.8 GB; it now stays under 60 MB.
+- Closing the reader or a series page frees it. Each chapter closed used to leave up to four decoded pages behind (about 46 MB).
+
 ### Interface
+- Long jobs (library updates, migration, bulk actions, extension updates, sync) report progress in one toast that ends with Retry or Undo.
 - Quiet Atelier design system: warm matte Paper and Charcoal themes, one quiet accent, hairline structure, 120–200 ms fades, and layouts that work from about 400 px wide up.
 
 ### Packaging

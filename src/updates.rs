@@ -1,15 +1,16 @@
 //! Updates (Komikku Updates tab): new chapters in library series, grouped by day then by series (J2K-style grouping),
-//! with a library-update progress banner and an "update errors" list that leads to migration.
-use crate::{Ctx, arr, boxed_list, column, details, row, s};
+//! with a library-update progress banner and an alert for the series that failed (retry, or migrate them).
+use crate::toast::Task;
+use crate::{Ctx, alert, arr, boxed_list, column, details, row, s};
 use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 const Q: &str = "{chapters(filter:{inLibrary:{equalTo:true},fetchedAt:{greaterThan:\"0\"}},order:[{by:FETCHED_AT,byType:DESC},{by:SOURCE_ORDER,byType:DESC}],first:400){nodes{
   id name scanlator fetchedAt isRead isDownloaded isBookmarked lastPageRead pageCount manga{id title thumbnailUrl inLibraryAt}}}}";
-const STATUS: &str = "{libraryUpdateStatus{jobsInfo{isRunning totalJobs finishedJobs skippedMangasCount} mangaUpdates{status manga{id title}}}}";
+const STATUS: &str = "{lastUpdateTimestamp{timestamp} libraryUpdateStatus{jobsInfo{isRunning totalJobs finishedJobs skippedMangasCount} mangaUpdates{status manga{id title}}}}";
 
 fn day_label(ts: i64) -> String {
     let Ok(d) = glib::DateTime::from_unix_local(ts) else { return String::new() };
@@ -60,14 +61,9 @@ pub fn page(ctx: &Ctx, on_count: Rc<dyn Fn(u32)>) -> (gtk::Widget, Rc<dyn Fn()>)
     upcoming.connect_clicked(move |_| to_be_updated(&c));
     bar.append(&upcoming);
     bar.append(&update);
-    let errors = adw::ExpanderRow::builder().title("Update errors").visible(false).build();
-    let error_rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::default();
-    let errors_list = boxed_list();
-    errors_list.append(&errors);
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
     let list_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
     body.append(&bar);
-    body.append(&errors_list);
     body.append(&list_box);
     let empty = adw::StatusPage::builder().icon_name("view-refresh-symbolic").title("No updates yet").description("New chapters of series in your library show up here after a library update.").build();
     list_box.append(&empty);
@@ -99,17 +95,26 @@ pub fn page(ctx: &Ctx, on_count: Rc<dyn Fn(u32)>) -> (gtk::Widget, Rc<dyn Fn()>)
         })
     };
 
+    let errors = alert::UpdateAlert::new(ctx, refresh.clone());
+    body.insert_child_after(&errors.root, Some(&bar));
+    #[cfg(debug_assertions)]
+    if std::env::var("MD_DIALOG").as_deref() == Ok("alert") {
+        // Dev only: made-up failures. Ids that don't exist, so Retry fails without fetching anything.
+        let f = ["Blink Master of the Magic Academy", "A Series Whose Source Went Away"].iter().enumerate().map(|(i, t)| json!({"manga": {"id": -1 - i as i64, "title": t}})).collect::<Vec<_>>();
+        errors.show("demo", &f.iter().collect::<Vec<_>>(), 80);
+    }
+
     // Poll libraryUpdateStatus while an update runs: progress banner, then errors + refreshed list.
     let polling = Rc::new(Cell::new(false));
     let poll: Rc<dyn Fn()> = {
-        let (ctx, progress, status, update, errors, refresh, polling, error_rows) = (ctx.clone(), progress.clone(), status.clone(), update.clone(), errors.clone(), refresh.clone(), polling.clone(), error_rows.clone());
+        let (ctx, progress, status, update, errors, refresh, polling) = (ctx.clone(), progress.clone(), status.clone(), update.clone(), errors.clone(), refresh.clone(), polling.clone());
         Rc::new(move || {
             if polling.replace(true) {
                 return;
             }
-            let (ctx2, progress, status, update, errors, refresh, polling, error_rows) = (ctx.clone(), progress.clone(), status.clone(), update.clone(), errors.clone(), refresh.clone(), polling.clone(), error_rows.clone());
+            let (ctx2, progress, status, update, errors, refresh, polling) = (ctx.clone(), progress.clone(), status.clone(), update.clone(), errors.clone(), refresh.clone(), polling.clone());
             glib::timeout_add_local(std::time::Duration::from_millis(1000), move || {
-                let (progress, status, update, errors, refresh, p2, c3, error_rows) = (progress.clone(), status.clone(), update.clone(), errors.clone(), refresh.clone(), polling.clone(), ctx2.clone(), error_rows.clone());
+                let (progress, status, update, errors, refresh, p2) = (progress.clone(), status.clone(), update.clone(), errors.clone(), refresh.clone(), polling.clone());
                 ctx2.run(|c| c.gql(STATUS, json!({})), move |v| {
                     let j = &v["libraryUpdateStatus"]["jobsInfo"];
                     let (total, done) = (j["totalJobs"].as_f64().unwrap_or(0.0), j["finishedJobs"].as_f64().unwrap_or(0.0));
@@ -122,11 +127,12 @@ pub fn page(ctx: &Ctx, on_count: Rc<dyn Fn(u32)>) -> (gtk::Widget, Rc<dyn Fn()>)
                         return;
                     }
                     p2.set(false);
-                    let ups = arr(&v["libraryUpdateStatus"]["mangaUpdates"]);
-                    let failed: Vec<&Value> = ups.iter().filter(|u| u["status"] == "FAILED").collect();
+                    let failed = alert::failed(&v);
                     let skipped = j["skippedMangasCount"].as_i64().unwrap_or(0);
                     status.set_label(&if total > 0.0 { format!("Last update: {done}/{total} checked · {} failed · {skipped} skipped", failed.len()) } else { String::new() });
-                    show_errors(&c3, &errors, &error_rows, &failed);
+                    if cfg!(not(debug_assertions)) || std::env::var("MD_DIALOG").as_deref() != Ok("alert") {
+                        errors.show(&s(&v["lastUpdateTimestamp"]["timestamp"]), &failed.iter().collect::<Vec<_>>(), total as i64);
+                    }
                     refresh();
                 });
                 if polling.get() { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
@@ -150,27 +156,38 @@ pub fn page(ctx: &Ctx, on_count: Rc<dyn Fn(u32)>) -> (gtk::Widget, Rc<dyn Fn()>)
     (column(&body).upcast(), on_show)
 }
 
-fn show_errors(ctx: &Ctx, exp: &adw::ExpanderRow, rows: &Rc<RefCell<Vec<adw::ActionRow>>>, failed: &[&Value]) {
-    for r in rows.borrow_mut().drain(..) {
-        exp.remove(&r);
-    }
-    exp.set_visible(!failed.is_empty());
-    exp.set_title(&format!("Update errors · {}", failed.len()));
-    exp.set_subtitle("These series failed to refresh. The source may be down, or the series moved: migrate it.");
-    for u in failed {
-        let (id, title) = (u["manga"]["id"].as_i64().unwrap_or(0), s(&u["manga"]["title"]));
-        let r = row(&title, "");
-        let open = gtk::Button::builder().label("Open").valign(gtk::Align::Center).build();
-        let c = ctx.clone();
-        open.connect_clicked(move |_| details::open(&c, id));
-        let mig = gtk::Button::builder().label("Migrate").valign(gtk::Align::Center).build();
-        let c = ctx.clone();
-        mig.connect_clicked(move |_| details::migrate_by_id(&c, id));
-        r.add_suffix(&open);
-        r.add_suffix(&mig);
-        exp.add_row(&r);
-        rows.borrow_mut().push(r);
-    }
+/// Start a library (or category) update and follow it in a promise toast.
+pub fn check_library(ctx: &Ctx, title: &str, mutation: &'static str, vars: Value, done: impl Fn() + 'static) {
+    crate::library_update_started();
+    ctx.task(
+        Task { title: title.into(), body: "Starting…".into(), counted: ("Checking", "series") },
+        move |c, report| {
+            c.gql(mutation, vars.clone())?;
+            let mut seen = false;
+            for i in 0.. {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let v = c.gql(STATUS, json!({}))?;
+                let j = &v["libraryUpdateStatus"]["jobsInfo"];
+                if j["isRunning"] == true {
+                    seen = true;
+                    report(j["finishedJobs"].as_u64().unwrap_or(0) as usize, j["totalJobs"].as_u64().unwrap_or(0) as usize);
+                } else if seen || i >= 4 {
+                    // Never seen running: it had nothing to do, or finished between two polls.
+                    return Ok(v);
+                }
+            }
+            unreachable!()
+        },
+        move |r| match r {
+            Ok(v) => {
+                done();
+                let (n, failed) = (v["libraryUpdateStatus"]["jobsInfo"]["finishedJobs"].as_i64().unwrap_or(0), alert::failed(&v).len());
+                ("Library checked".into(), if failed > 0 { format!("{n} series, {failed} failed: see Updates") } else { format!("{n} series") })
+            }
+            Err(e) => ("Library update failed".into(), e),
+        },
+        None,
+    );
 }
 
 /// One series with its new chapters: expander with cover; chapters inside open the reader.

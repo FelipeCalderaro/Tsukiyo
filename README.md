@@ -20,7 +20,7 @@ Tsukiyo keeps your comics and books in one library, remembers where you stopped,
 
 - **A reader built for comics.** Single page, double page (spread-aware, with an optional page-flip animation) or continuous vertical scroll. Right-to-left or left-to-right, zoom and pan, autoscroll, and optional page sharpening.
 - **Ebooks too.** EPUB, MOBI, AZW3 and FB2 with a table of contents, bookmarks and adjustable typography. CBZ, CBR, CB7 and CBT archives and image folders open in the same reader.
-- **One library.** Categories, filters, sorting, unread counts, reading history, statistics, and downloads for offline reading.
+- **One library.** Categories, filters, sorting, unread counts, reading history, a reading-activity heatmap, statistics, and downloads for offline reading.
 - **Picks up where you left off.** Read position is saved per chapter, down to the scroll offset in long strips.
 - **Progress tracking.** Sync with AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi. Finishing a chapter updates your tracker, and progress recorded on a tracker is pulled back into your library.
 - **Extensible.** Content comes from extensions compatible with the Mihon/Tachiyomi extension format. Tsukiyo ships with no extensions and no content.
@@ -94,7 +94,7 @@ Shortcuts can be remapped in `~/.config/tsukiyo/shortcuts.toml`, one `action = K
 
 - Your library, progress and downloads are stored in `~/.local/share/tsukiyo/`, never inside the AppImage. Updating or deleting the AppImage leaves them alone.
 - The built-in background service listens only on your own machine (`127.0.0.1`), unless you turn on remote access yourself.
-- There's no telemetry and no account. Network requests go only to things you set up: extension repositories and extensions, trackers, and sync services (SyncYomi, KOReader). There are two exceptions. On first launch the background service downloads a WebView runtime (about 250 MB) that some extensions use; you can turn it off in **Settings → Server**. Opening a series' recommendations queries AniList's public API.
+- There's no telemetry and no account. Network requests go only to things you set up: extension repositories and extensions, trackers, and sync services (SyncYomi, KOReader). If you're logged in to AniList or Shikimori, the library's reading activity also reads your public activity log there (**Settings → Library → Reading activity** turns it off). There are two exceptions. On first launch the background service downloads a WebView runtime (about 250 MB) that some extensions use; you can turn it off in **Settings → Server**. Opening a series' recommendations queries AniList's public API.
 - Extensions are third-party code that runs with your user's permissions. Install them only from sources you trust. The Extensions screen shows each one's package name, version and repository.
 - **Settings → Data** creates a full backup at any time. **Export diagnostics** saves logs with cookie, token and password lines removed.
 

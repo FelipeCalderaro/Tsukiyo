@@ -87,9 +87,11 @@ pub fn open(ctx: &Ctx, manga_id: i64) {
         glib::Propagation::Proceed
     });
     tv.add_controller(keys);
-    ctx.nav.push(&page);
-
     let reload: Rc<std::cell::RefCell<Option<Rc<dyn Fn(bool)>>>> = Rc::default();
+    // `reload` refers to itself and holds the page: drop it once the page is popped, or neither is ever freed.
+    let r = reload.clone();
+    page.connect_parent_notify(move |p| if p.parent().is_none() { r.take(); });
+    ctx.nav.push(&page);
     let (ctx2, r2, page2) = (ctx.clone(), reload.clone(), page.clone());
     let fetching: Rc<std::cell::Cell<u32>> = Rc::default();
     let (refresh_spin, banner2) = (gtk::Spinner::builder().spinning(true).visible(false).build(), banner.clone());
@@ -135,6 +137,9 @@ pub fn open(ctx: &Ctx, manga_id: i64) {
                 Ok((m, cats))
             },
             move |(m, cats)| {
+                if online {
+                    crate::forget_covers(); // the source may have sent a new one
+                }
                 end(None);
                 page.set_title(&s(&m["title"]));
                 let Some(reload) = r3.borrow().clone() else { return };
@@ -145,10 +150,11 @@ pub fn open(ctx: &Ctx, manga_id: i64) {
     });
     *reload.borrow_mut() = Some(f.clone());
     let refresh = gtk::Button::builder().icon_name("view-refresh-symbolic").tooltip_text("Refresh from source").build();
-    let f2 = f.clone();
-    refresh.connect_clicked(move |_| f2(true));
-    let f2 = f.clone();
-    banner.connect_button_clicked(move |_| f2(true));
+    // Through `reload`, so these don't keep the closure (and so the page) alive themselves.
+    let again = { let r = reload.clone(); move || { let f = r.borrow().clone(); if let Some(f) = f { f(true) } } };
+    let a = again.clone();
+    refresh.connect_clicked(move |_| a());
+    banner.connect_button_clicked(move |_| again());
     header.pack_end(&refresh);
     header.pack_end(&refresh_spin);
     // The `shown` handler below loads what the backend has (works offline); refresh from the source if never fetched.
@@ -167,12 +173,6 @@ pub fn open(ctx: &Ctx, manga_id: i64) {
             f(false);
         }
     });
-    // Drop the reload closure (it references widgets) when the page goes away.
-    page.connect_hidden(move |p| {
-        if p.parent().is_none() {
-            reload.borrow_mut().take();
-        }
-    });
 }
 
 fn fill(ctx: &Ctx, content: &gtk::Box, bottom: &gtk::ActionBar, m: &Value, extra: &Value, reload: Rc<dyn Fn(bool)>, layout: &gtk::Box) {
@@ -188,9 +188,8 @@ fn fill(ctx: &Ctx, content: &gtk::Box, bottom: &gtk::ActionBar, m: &Value, extra
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 18);
     let cover = gtk::Picture::builder().width_request(200).height_request(285).content_fit(gtk::ContentFit::Cover).can_shrink(true).alternative_text(s(&m["title"])).valign(gtk::Align::Start).build();
     cover.add_css_class("cover");
-    load_cover(ctx, &s(&m["thumbnailUrl"]), &cover);
     // Komikku panorama cover: a wide cover is shown whole instead of cropped to portrait.
-    let accent_target = content.clone();
+    let accent_target = content.downgrade();
     cover.connect_paintable_notify(move |p| {
         // Komikku auto theme colour: the primary button takes the cover's dominant edge colour.
         if let Some(t) = p.paintable().and_downcast::<gdk::Texture>() {
@@ -198,13 +197,17 @@ fn fill(ctx: &Ctx, content: &gtk::Box, bottom: &gtk::ActionBar, m: &Value, extra
             // matte ink tone so light text on it always passes 4.5:1.
             let [r, g, b] = muted_ink(crate::reader::accent_color(&t));
             ACCENT.with(|a| a.load_from_string(&format!(".cover-accent button.suggested-action {{ background: rgb({r},{g},{b}); color: #F8F7F3; }}")));
-            accent_target.add_css_class("cover-accent");
+            if let Some(c) = accent_target.upgrade() {
+                c.add_css_class("cover-accent");
+            }
         }
         if p.paintable().is_some_and(|t| t.intrinsic_width() > t.intrinsic_height()) {
             p.set_content_fit(gtk::ContentFit::Contain);
             p.set_width_request(320);
         }
     });
+    // After the handler above: a cached cover is set right away. 320 wide covers the panorama case too.
+    load_cover(ctx, &s(&m["thumbnailUrl"]), &cover, Some((320, 285)));
     top.append(&cover);
     let info = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).hexpand(true).build();
     let title = gtk::Label::builder().label(crate::title_of(m)).wrap(true).xalign(0.0).selectable(true).build();
@@ -1134,7 +1137,7 @@ fn genres_of(m: &Value) -> Vec<String> {
 
 pub fn cover_dialog(ctx: &Ctx, url: &str) {
     let pic = gtk::Picture::builder().can_shrink(true).content_fit(gtk::ContentFit::Contain).vexpand(true).build();
-    load_cover(ctx, url, &pic);
+    load_cover(ctx, url, &pic, None); // Save and Copy need the original
     let save = gtk::Button::builder().label("Save…").build();
     let copy = gtk::Button::builder().label("Copy").build();
     let header = adw::HeaderBar::new();
