@@ -55,6 +55,9 @@ impl Client {
         if let Some(e) = v["errors"].get(0) {
             return Err(e["message"].as_str().unwrap_or("GraphQL error").into());
         }
+        if cfg!(debug_assertions) && std::env::var_os("MD_DEMO").is_some() {
+            demo(&mut v["data"]);
+        }
         Ok(v["data"].take())
     }
 
@@ -85,6 +88,9 @@ impl Client {
 
     /// Page/thumbnail bytes; backend serves relative paths, extensions may hand back absolute URLs.
     pub fn bytes(&self, path: &str) -> Result<Vec<u8>> {
+        if let (true, Some(n), Some(dir)) = (cfg!(debug_assertions), path.strip_prefix("demo-cover:"), std::env::var_os("MD_DEMO")) {
+            return Ok(std::fs::read(std::path::Path::new(&dir).join(format!("cover-{n}.jpg")))?);
+        }
         let url = if path.starts_with('/') { format!("{}{path}", self.base()) } else { path.to_string() };
         // Only our own backend gets the credentials, never an extension's absolute URL.
         let req = self.agent.get(&url);
@@ -322,5 +328,30 @@ mod tests {
             }
         }
         panic!("restore did not finish");
+    }
+}
+
+/// Dev-only MD_DEMO=<dir>, for README screenshots: sources become "Source A, B…", scanlator names and extension
+/// icons go, and each cover becomes one of <dir>/cover-0..11.jpg, so no real cover art or source name shows.
+fn demo(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m.iter_mut() {
+                match (k.as_str(), x.as_str()) {
+                    ("displayName", Some(n)) => {
+                        let h = n.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+                        *x = Value::String(format!("Source {}", (b'A' + (h % 26) as u8) as char));
+                    }
+                    ("thumbnailUrl", Some(u)) if !u.is_empty() => {
+                        let h = u.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+                        *x = Value::String(format!("demo-cover:{}", h % 12));
+                    }
+                    ("scanlator" | "iconUrl", Some(_)) => *x = Value::String(String::new()),
+                    _ => demo(x),
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(demo),
+        _ => {}
     }
 }
