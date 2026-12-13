@@ -268,6 +268,22 @@ pub fn global(ctx: &Ctx, pick: Option<Pick>, initial: &str, lang_hint: Option<St
     (crate::narrow_bin(&root, 600.0, move |bp| crate::page_margins(bp, &[b.upcast_ref(), st.upcast_ref(), r.upcast_ref()])).upcast(), run)
 }
 
+/// Fill `dialog` with a global search where clicking a cover calls `pick`, and show it. The dialog has its own
+/// navigation, so "Open details" opens inside it (with Back to the results) instead of unseen in the window behind.
+pub fn present_picker(ctx: &Ctx, dialog: &adw::Dialog, pick: Pick, query: &str, lang: String) {
+    let nav = adw::NavigationView::new();
+    let inner = Ctx { nav: nav.clone(), ..ctx.clone() };
+    let (w, _) = global(&inner, Some(pick), query, Some(lang));
+    let tv = adw::ToolbarView::new();
+    tv.add_top_bar(&adw::HeaderBar::new());
+    tv.set_content(Some(&w));
+    nav.push(&adw::NavigationPage::builder().title(dialog.title()).child(&tv).build());
+    dialog.set_child(Some(&nav));
+    // Pages clean up after themselves (reader: save, release fullscreen) when they leave the navigation.
+    dialog.connect_closed(move |_| nav.replace(&[]));
+    dialog.present(Some(&ctx.window));
+}
+
 /// Feed: latest updates from the sources the user added to the feed (Komikku "Feed" tab).
 pub fn feed(ctx: &Ctx) -> (gtk::Widget, Rc<dyn Fn()>) {
     let results = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(24).margin_top(8).margin_bottom(48).build();
