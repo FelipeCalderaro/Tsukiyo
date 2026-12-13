@@ -281,12 +281,7 @@ fn pick_manually(ctx: &Ctx, e: Rc<Entry>) {
         set_target(&e2, Some((m.clone(), src.clone())));
         d2.close();
     });
-    let (w, _) = search::global(ctx, Some(pick), &s(&e.old["title"]), Some(s(&e.old["source"]["lang"])));
-    let tv = adw::ToolbarView::new();
-    tv.add_top_bar(&adw::HeaderBar::new());
-    tv.set_content(Some(&w));
-    dialog.set_child(Some(&tv));
-    dialog.present(Some(&ctx.window));
+    search::present_picker(ctx, &dialog, pick, &s(&e.old["title"]), s(&e.old["source"]["lang"]));
 }
 
 /// Library "Source migration…": pick a source with library series, migrate all of them.

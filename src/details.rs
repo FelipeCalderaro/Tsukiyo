@@ -961,12 +961,7 @@ fn migrate_dialog(ctx: &Ctx, m: &Value) {
         }
         confirm_migrate(&c2, &d2, &mm, new_id, &format!("{} ({})", s(&t["title"]), crate::search::label(src)));
     });
-    let (w, _) = crate::search::global(ctx, Some(pick), &s(&m["title"]), Some(s(&m["source"]["lang"])));
-    let tv = adw::ToolbarView::new();
-    tv.add_top_bar(&adw::HeaderBar::new());
-    tv.set_content(Some(&w));
-    dialog.set_child(Some(&tv));
-    dialog.present(Some(&ctx.window));
+    crate::search::present_picker(ctx, &dialog, pick, &s(&m["title"]), s(&m["source"]["lang"]));
 }
 
 /// What to carry over (Komikku's "choose data to transfer").
